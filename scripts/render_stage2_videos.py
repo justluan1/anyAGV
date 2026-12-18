@@ -1,4 +1,4 @@
-"""Render 4-size Stage-2 comparison videos (Base Law vs Single-ONNX anyAGV) with live stress HUD."""
+"""Render 4-size Stage-2 comparison videos, GIF & posters in clean MATLAB / Simulink / IEEE white style."""
 
 from __future__ import annotations
 
@@ -16,15 +16,47 @@ import cv2
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-from matplotlib.patches import Circle, FancyArrow, Polygon, Rectangle
+from matplotlib.patches import Circle, Polygon, Rectangle
 import numpy as np
 import onnxruntime as ort
+from PIL import Image
 import yaml
 
 from anyagv.envs import AnyAGVEnv, DomainRandConfig
 from anyagv.envs.universal_env import ACTOR_DIM
 from anyagv.robot_spec import RobotSpec
 from anyagv.training.eval_stage1 import build_stage_dr, get_eval_robot_specs
+
+# Classic MATLAB / Simulink / IEEE publication palette
+_MATLAB_BLUE = "#0072bd"
+_MATLAB_BLUE_FILL = "#e6f2fa"
+_MATLAB_ORANGE = "#d95319"
+_MATLAB_ORANGE_FILL = "#fde6db"
+_MATLAB_GOLD = "#d99b00"
+_MATLAB_CRIMSON = "#a2142f"
+_MATLAB_GREEN = "#2e7d32"
+_MATLAB_PURPLE = "#7e2f8e"
+_GRID_GRAY = "#d9d9d9"
+
+
+def _apply_matlab_axes_style(ax: plt.Axes) -> None:
+    """Apply authentic MATLAB/Simulink white-background publication axes formatting."""
+    ax.set_facecolor("#ffffff")
+    ax.set_axisbelow(True)
+    ax.grid(True, color=_GRID_GRAY, linestyle="-", linewidth=0.6)
+    ax.tick_params(
+        which="both",
+        direction="in",
+        top=True,
+        right=True,
+        colors="#000000",
+        labelsize=8.2,
+        length=4.0,
+        width=0.8,
+    )
+    for sp in ax.spines.values():
+        sp.set_color("#000000")
+        sp.set_linewidth(0.9)
 
 
 def _run_rollout(
@@ -68,7 +100,6 @@ def _run_rollout(
     lat_slips: List[float] = [float(env.dyn_params.lat_slip_coeff)]
     cbf_active: List[bool] = [False]
     oobs: List[bool] = [False]
-    acts: List[Tuple[float, float]] = [(0.0, 0.0)]
 
     for _ in range(max_steps):
         if sess is None:
@@ -91,7 +122,6 @@ def _run_rollout(
         lat_slips.append(float(info["lat_slip_coeff"]))
         cbf_active.append(bool(info["cbf_active"]))
         oobs.append(bool(info["out_of_bounds"]))
-        acts.append((float(act[0]), float(act[1])))
         if term or trunc:
             break
 
@@ -118,17 +148,32 @@ def _run_rollout(
         "lat_slips": np.asarray(lat_slips),
         "cbf_active": np.asarray(cbf_active),
         "oobs": np.asarray(oobs),
-        "acts": acts,
         "rmse_rel": rmse_rel,
         "rmse_mm": rmse_mm,
         "any_oob": bool(np.any(oobs)),
     }
 
 
-def _agv_chassis_poly(x: float, y: float, th: float, length: float, width: float) -> np.ndarray:
-    """Return 4x2 world vertices of oriented AGV chassis rectangle."""
+def _oriented_rect_poly(
+    x: float,
+    y: float,
+    th: float,
+    length: float,
+    width: float,
+    offset_x: float = 0.0,
+    offset_y: float = 0.0,
+) -> np.ndarray:
+    """Return 4x2 world vertices of an oriented rectangle in robot body frame."""
     hl, hw = 0.5 * length, 0.5 * width
-    local = np.array([[hl, hw], [hl, -hw], [-hl, -hw], [-hl, hw]], dtype=np.float64)
+    local = np.array(
+        [
+            [offset_x + hl, offset_y + hw],
+            [offset_x + hl, offset_y - hw],
+            [offset_x - hl, offset_y - hw],
+            [offset_x - hl, offset_y + hw],
+        ],
+        dtype=np.float64,
+    )
     c, s = math.cos(th), math.sin(th)
     rot = np.array([[c, -s], [s, c]], dtype=np.float64)
     return local @ rot.T + np.array([x, y])
@@ -151,11 +196,12 @@ def render_4size_video(
     sess: ort.InferenceSession,
     out_mp4: Path,
     title: str,
+    out_gif: Path | None = None,
     max_steps: int = 300,
     fps: int = 20,
     stride: int = 1,
 ) -> List[Tuple[str, Dict[str, Any], Dict[str, Any]]]:
-    """Render a 2x2 comparison MP4 (Base Law vs Single ONNX) across 4 AGV sizes."""
+    """Render a 2x2 MATLAB/Simulink-style comparison MP4 (and optional compact GIF) across 4 AGV sizes."""
     runs: List[Tuple[str, Dict[str, Any], Dict[str, Any]]] = []
     for sz_label, spec, traj_type, seed in panels:
         base = _run_rollout(spec, traj_type, dr, seed=seed, sess=None, max_steps=max_steps)
@@ -163,32 +209,30 @@ def render_4size_video(
         runs.append((sz_label, base, onnx))
 
     plt.rcParams["font.family"] = "DejaVu Sans"
-    fig, axes = plt.subplots(2, 2, figsize=(12.8, 7.6), dpi=100, facecolor="#0b1120")
-    fig.subplots_adjust(left=0.04, right=0.98, top=0.89, bottom=0.05, wspace=0.14, hspace=0.22)
+    fig, axes = plt.subplots(2, 2, figsize=(12.8, 7.6), dpi=100, facecolor="#ffffff")
+    fig.subplots_adjust(left=0.055, right=0.98, top=0.875, bottom=0.065, wspace=0.18, hspace=0.28)
 
-    title_txt = fig.suptitle(title, color="#f8fafc", fontsize=14, fontweight="bold", y=0.965)
-    sub_txt = fig.text(
+    title_txt = fig.suptitle(title, color="#000000", fontsize=13.0, fontweight="bold", y=0.965)
+    fig.text(
         0.5,
-        0.922,
-        "White dashed: Reference  |  Orange dashed: Zero-Residual Base Law  |  Cyan solid: anyAGV Stage-2 ONNX (1 file for 17cm -> 1.0m)  |  Red box: CBF Safety Wall",
+        0.920,
+        "Black dashed: Reference   |   Orange dashed: Zero-Residual Base Law   |   Blue solid: anyAGV Stage-2 ONNX (1 file, 17cm -> 1.0m)   |   Crimson box: CBF Wall",
         ha="center",
-        color="#cbd5e1",
-        fontsize=9.5,
+        color="#222222",
+        fontsize=9.0,
     )
 
     artists: List[Dict[str, Any]] = []
-    for ax, (sz_label, base, onnx) in zip(axes.flat, runs):
+    for idx, (ax, (sz_label, base, onnx)) in enumerate(zip(axes.flat, runs)):
         spec: RobotSpec = onnx["spec"]
         h = spec.workspace_half_m
         lim = h * 1.12
-        ax.set_facecolor("#111827")
+        _apply_matlab_axes_style(ax)
         ax.set_xlim(-lim, lim)
         ax.set_ylim(-lim, lim)
         ax.set_aspect("equal", adjustable="box")
-        ax.grid(True, color="#1f2937", linestyle=":", linewidth=0.8)
-        ax.tick_params(colors="#94a3b8", labelsize=8)
-        for sp in ax.spines.values():
-            sp.set_color("#334155")
+        ax.set_xlabel("x [m]", color="#000000", fontsize=8.5, labelpad=2)
+        ax.set_ylabel("y [m]", color="#000000", fontsize=8.5, labelpad=2)
 
         # Workspace safety wall
         ax.add_patch(
@@ -197,74 +241,110 @@ def render_4size_video(
                 2 * h,
                 2 * h,
                 fill=False,
-                edgecolor="#ef4444",
+                edgecolor=_MATLAB_CRIMSON,
                 linestyle="--",
-                linewidth=1.3,
+                linewidth=1.15,
                 alpha=0.85,
             )
         )
-        # Reference curve
+        # Reference trajectory
         ref_xy = onnx["ref_xy"]
-        ax.plot(ref_xy[:, 0], ref_xy[:, 1], color="#e2e8f0", linestyle="--", linewidth=1.2, alpha=0.65)
+        ax.plot(ref_xy[:, 0], ref_xy[:, 1], color="#000000", linestyle="--", linewidth=1.0, alpha=0.75)
         if onnx["traj_type"] == "open_point_to_point":
             gx, gy = onnx["goal_xy"]
-            ax.add_patch(Circle((gx, gy), 0.25 * spec.axle_track_m, fill=False, edgecolor="#22c55e", linewidth=1.4, linestyle="-"))
-            ax.plot(gx, gy, marker="*", color="#22c55e", markersize=9)
+            ax.add_patch(
+                Circle((gx, gy), 0.25 * spec.axle_track_m, fill=False, edgecolor=_MATLAB_GREEN, linewidth=1.2)
+            )
+            ax.plot(gx, gy, marker="+", color=_MATLAB_GREEN, markersize=8, markeredgewidth=1.4)
 
         # Trails
-        (base_line,) = ax.plot([], [], color="#fb923c", linestyle="--", linewidth=1.5, alpha=0.78)
-        (onnx_line,) = ax.plot([], [], color="#38bdf8", linestyle="-", linewidth=2.2, alpha=0.95)
+        (base_line,) = ax.plot([], [], color=_MATLAB_ORANGE, linestyle="--", linewidth=1.45, alpha=0.85)
+        (onnx_line,) = ax.plot([], [], color=_MATLAB_BLUE, linestyle="-", linewidth=2.0, alpha=0.98)
 
-        # Robot bodies (Base ghost circle + ONNX oriented chassis + heading arrow)
-        base_dot = Circle((base["xs"][0], base["ys"][0]), 0.42 * spec.body_radius_m, facecolor="#fb923c", edgecolor="#fed7aa", alpha=0.55, zorder=5)
+        # Base ghost robot marker
+        base_dot = Circle(
+            (base["xs"][0], base["ys"][0]),
+            0.36 * spec.body_radius_m,
+            facecolor=_MATLAB_ORANGE_FILL,
+            edgecolor=_MATLAB_ORANGE,
+            linewidth=1.2,
+            alpha=0.85,
+            zorder=5,
+        )
         ax.add_patch(base_dot)
 
+        # Technical diff-drive AGV schematic: chassis + left/right wheels + crimson heading vector
+        body_len = 1.05 * spec.body_radius_m
+        body_wid = 0.84 * spec.axle_track_m
+        whl_len = 0.42 * spec.body_radius_m
+        whl_wid = 0.16 * spec.axle_track_m
+        half_track = 0.50 * spec.axle_track_m
+
         chassis_poly = Polygon(
-            _agv_chassis_poly(onnx["xs"][0], onnx["ys"][0], onnx["ths"][0], 1.15 * spec.body_radius_m, spec.axle_track_m),
+            _oriented_rect_poly(onnx["xs"][0], onnx["ys"][0], onnx["ths"][0], body_len, body_wid),
             closed=True,
-            facecolor="#0284c7",
-            edgecolor="#e0f2fe",
-            linewidth=1.3,
-            alpha=0.92,
+            facecolor=_MATLAB_BLUE_FILL,
+            edgecolor=_MATLAB_BLUE,
+            linewidth=1.35,
+            alpha=0.95,
             zorder=7,
         )
+        whl_l_poly = Polygon(
+            _oriented_rect_poly(onnx["xs"][0], onnx["ys"][0], onnx["ths"][0], whl_len, whl_wid, 0.0, half_track),
+            closed=True,
+            facecolor="#111111",
+            edgecolor="#000000",
+            linewidth=0.6,
+            zorder=8,
+        )
+        whl_r_poly = Polygon(
+            _oriented_rect_poly(onnx["xs"][0], onnx["ys"][0], onnx["ths"][0], whl_len, whl_wid, 0.0, -half_track),
+            closed=True,
+            facecolor="#111111",
+            edgecolor="#000000",
+            linewidth=0.6,
+            zorder=8,
+        )
         ax.add_patch(chassis_poly)
+        ax.add_patch(whl_l_poly)
+        ax.add_patch(whl_r_poly)
 
-        (head_line,) = ax.plot([], [], color="#fde047", linewidth=2.4, zorder=8)
+        (head_line,) = ax.plot([], [], color=_MATLAB_CRIMSON, linewidth=2.0, zorder=9)
 
-        tag_zs = " [ZERO-SHOT]" if sz_label == "1.0m" else ""
+        tag_zs = " [Zero-Shot]" if sz_label == "1.0m" else ""
         ax.set_title(
-            f"{sz_label} AGV (L={spec.axle_track_m:.2f}m, {spec.nominal_mass_kg:.0f}kg){tag_zs} — {onnx['traj_type']} | slope {onnx['slope_deg']:.1f}°",
-            color="#f1f5f9",
-            fontsize=10,
+            f"({chr(97 + idx)}) {sz_label} AGV (L={spec.axle_track_m:.2f} m, {spec.nominal_mass_kg:.0f} kg){tag_zs} — {onnx['traj_type']} | slope {onnx['slope_deg']:.1f}°",
+            color="#000000",
+            fontsize=9.3,
             fontweight="bold",
             pad=5,
         )
 
         event_txt = ax.text(
-            0.02,
-            0.97,
+            0.025,
+            0.965,
             "",
             transform=ax.transAxes,
             va="top",
             ha="left",
-            fontsize=8.3,
+            fontsize=7.8,
             fontweight="bold",
-            color="#fef08a",
-            bbox=dict(boxstyle="round,pad=0.25", facecolor="#1e293b", edgecolor="#475569", alpha=0.88),
+            family="monospace",
+            color="#991b1b",
+            bbox=dict(boxstyle="square,pad=0.25", facecolor="#ffffff", edgecolor="#991b1b", linewidth=0.9, alpha=0.95),
             zorder=10,
         )
         hud_txt = ax.text(
-            0.02,
-            0.03,
+            0.025,
+            0.035,
             "",
             transform=ax.transAxes,
             va="bottom",
             ha="left",
-            fontsize=8.0,
+            fontsize=7.6,
             family="monospace",
-            color="#e2e8f0",
-            bbox=dict(boxstyle="round,pad=0.28", facecolor="#0f172a", edgecolor="#334155", alpha=0.88),
+            color="#000000",
+            bbox=dict(boxstyle="square,pad=0.28", facecolor="#ffffff", edgecolor="#000000", linewidth=0.8, alpha=0.94),
             zorder=10,
         )
 
@@ -277,6 +357,13 @@ def render_4size_video(
                 "onnx_line": onnx_line,
                 "base_dot": base_dot,
                 "chassis_poly": chassis_poly,
+                "whl_l_poly": whl_l_poly,
+                "whl_r_poly": whl_r_poly,
+                "body_len": body_len,
+                "body_wid": body_wid,
+                "whl_len": whl_len,
+                "whl_wid": whl_wid,
+                "half_track": half_track,
                 "head_line": head_line,
                 "event_txt": event_txt,
                 "hud_txt": hud_txt,
@@ -286,17 +373,17 @@ def render_4size_video(
     fig.canvas.draw()
     w_px, h_px = fig.canvas.get_width_height()
     writer = _open_mp4_writer(out_mp4, w_px, h_px, fps=fps)
+    gif_frames: List[Image.Image] = []
 
     n_frames = max(len(onnx["xs"]) for _, _, onnx in runs)
     frame_indices = list(range(0, n_frames, stride))
     if frame_indices[-1] != n_frames - 1:
         frame_indices.append(n_frames - 1)
-    # Hold final frame briefly (1.5s) so viewer can read final RMSEs cleanly
     frame_indices.extend([n_frames - 1] * int(1.5 * fps))
 
-    for f_i in frame_indices:
+    for seq_idx, f_i in enumerate(frame_indices):
         t_s = f_i * 0.05
-        title_txt.set_text(f"{title}   |   t = {t_s:04.1f} s  (step {min(f_i, max_steps):03d}/{max_steps})")
+        title_txt.set_text(f"{title}   |   t = {t_s:04.1f} s  (k = {min(f_i, max_steps):03d}/{max_steps})")
         for a in artists:
             spec = a["spec"]
             base = a["base"]
@@ -309,11 +396,13 @@ def render_4size_video(
             a["base_dot"].center = (base["xs"][ib], base["ys"][ib])
 
             xo, yo, tho = float(onnx["xs"][io]), float(onnx["ys"][io]), float(onnx["ths"][io])
-            a["chassis_poly"].set_xy(_agv_chassis_poly(xo, yo, tho, 1.15 * spec.body_radius_m, spec.axle_track_m))
-            arrow_len = 0.85 * spec.body_radius_m
+            a["chassis_poly"].set_xy(_oriented_rect_poly(xo, yo, tho, a["body_len"], a["body_wid"]))
+            a["whl_l_poly"].set_xy(_oriented_rect_poly(xo, yo, tho, a["whl_len"], a["whl_wid"], 0.0, a["half_track"]))
+            a["whl_r_poly"].set_xy(_oriented_rect_poly(xo, yo, tho, a["whl_len"], a["whl_wid"], 0.0, -a["half_track"]))
+            arrow_len = 0.80 * spec.body_radius_m
             a["head_line"].set_data([xo, xo + arrow_len * math.cos(tho)], [yo, yo + arrow_len * math.sin(tho)])
 
-            # Live stress event badges
+            # Clean technical event banner on white background
             badges: List[str] = []
             if onnx["blackout"][io]:
                 badges.append("BLACKOUT")
@@ -322,13 +411,21 @@ def render_4size_video(
             if onnx["slip_active"][io]:
                 badges.append(f"SLIP {onnx['lat_slips'][io]*100:.0f}%")
             if onnx["cbf_active"][io]:
-                badges.append("CBF SHIELD")
+                badges.append("CBF ACTIVE")
 
             if badges:
                 a["event_txt"].set_text(" | ".join(badges))
                 a["event_txt"].set_visible(True)
-                bg = "#991b1b" if onnx["blackout"][io] else ("#7c2d12" if onnx["payload_jumped"][io] else "#581c87")
-                a["event_txt"].get_bbox_patch().set_facecolor(bg)
+                if onnx["blackout"][io]:
+                    fg, bg = "#991b1b", "#fef2f2"
+                elif onnx["payload_jumped"][io]:
+                    fg, bg = "#92400e", "#fffbeb"
+                else:
+                    fg, bg = "#5b21b6", "#f5f3ff"
+                a["event_txt"].set_color(fg)
+                patch = a["event_txt"].get_bbox_patch()
+                patch.set_facecolor(bg)
+                patch.set_edgecolor(fg)
             else:
                 a["event_txt"].set_visible(False)
 
@@ -336,9 +433,9 @@ def render_4size_video(
             o_rmse = float(np.sqrt(np.mean(np.square(onnx["ctes_rel"][1 : io + 1])))) if io >= 1 else 0.0
             improv = (1.0 - o_rmse / max(b_rmse, 1e-6)) * 100.0 if ib >= 5 else 0.0
             a["hud_txt"].set_text(
-                f"Base RMSE: {b_rmse*100:4.2f}%L ({b_rmse*spec.axle_track_m*1000:5.1f}mm)\n"
-                f"ONNX RMSE: {o_rmse*100:4.2f}%L ({o_rmse*spec.axle_track_m*1000:5.1f}mm) [{improv:+4.0f}%]\n"
-                f"v={onnx['vs'][io]:.2f}m/s | OOB=0"
+                f"Base RMSE: {b_rmse*100:4.2f}% L ({b_rmse*spec.axle_track_m*1000:5.1f} mm)\n"
+                f"ONNX RMSE: {o_rmse*100:4.2f}% L ({o_rmse*spec.axle_track_m*1000:5.1f} mm) [{improv:+4.0f}%]\n"
+                f"v = {onnx['vs'][io]:.2f} m/s  |  OOB = 0"
             )
 
         fig.canvas.draw()
@@ -346,8 +443,26 @@ def render_4size_video(
         bgr = cv2.cvtColor(rgba, cv2.COLOR_RGBA2BGR)
         writer.write(bgr)
 
+        if out_gif is not None and (seq_idx % 2 == 0):
+            rgb = rgba[:, :, :3]
+            im = Image.fromarray(rgb).resize((840, 499), Image.Resampling.LANCZOS)
+            gif_frames.append(im.convert("P", palette=Image.Palette.ADAPTIVE, colors=96))
+
     writer.release()
     plt.close(fig)
+
+    if out_gif is not None and gif_frames:
+        out_gif.parent.mkdir(parents=True, exist_ok=True)
+        gif_frames[0].save(
+            out_gif,
+            save_all=True,
+            append_images=gif_frames[1:],
+            duration=100,
+            loop=0,
+            optimize=True,
+        )
+        print(f"[Demo GIF] Saved {out_gif} ({len(gif_frames)} frames, {out_gif.stat().st_size/1024/1024:.2f} MB)")
+
     return runs
 
 
@@ -356,10 +471,11 @@ def render_summary_png(
     out_png: Path,
     title: str,
 ) -> None:
-    """Save a crisp static 2x4 poster (top: trajectories, bottom: CTE/L time series + stress events)."""
-    fig, axes = plt.subplots(2, 4, figsize=(16, 7.6), dpi=130, facecolor="#0b1120")
-    fig.subplots_adjust(left=0.045, right=0.985, top=0.89, bottom=0.08, wspace=0.22, hspace=0.28)
-    fig.suptitle(title, color="#f8fafc", fontsize=14, fontweight="bold", y=0.96)
+    """Save a crisp IEEE/MATLAB-style 2x4 poster (top: trajectories, bottom: CTE/L time series)."""
+    plt.rcParams["font.family"] = "DejaVu Sans"
+    fig, axes = plt.subplots(2, 4, figsize=(16.0, 7.6), dpi=140, facecolor="#ffffff")
+    fig.subplots_adjust(left=0.048, right=0.985, top=0.885, bottom=0.085, wspace=0.25, hspace=0.32)
+    fig.suptitle(title, color="#000000", fontsize=13.0, fontweight="bold", y=0.96)
 
     for col, (sz_label, base, onnx) in enumerate(runs):
         spec: RobotSpec = onnx["spec"]
@@ -367,62 +483,75 @@ def render_summary_png(
         lim = h * 1.10
 
         ax_top = axes[0, col]
-        ax_top.set_facecolor("#111827")
+        _apply_matlab_axes_style(ax_top)
         ax_top.set_xlim(-lim, lim)
         ax_top.set_ylim(-lim, lim)
         ax_top.set_aspect("equal", adjustable="box")
-        ax_top.grid(True, color="#1f2937", linestyle=":", linewidth=0.7)
-        ax_top.tick_params(colors="#94a3b8", labelsize=7.5)
-        for sp in ax_top.spines.values():
-            sp.set_color("#334155")
+        ax_top.set_xlabel("x [m]", color="#000000", fontsize=8.2, labelpad=2)
+        if col == 0:
+            ax_top.set_ylabel("y [m]", color="#000000", fontsize=8.2, labelpad=2)
 
-        ax_top.add_patch(Rectangle((-h, -h), 2 * h, 2 * h, fill=False, edgecolor="#ef4444", linestyle="--", linewidth=1.1))
-        ax_top.plot(onnx["ref_xy"][:, 0], onnx["ref_xy"][:, 1], color="#e2e8f0", linestyle="--", linewidth=1.0, alpha=0.65, label="Ref")
-        ax_top.plot(base["xs"], base["ys"], color="#fb923c", linestyle="--", linewidth=1.4, alpha=0.80, label=f"Base ({base['rmse_rel']:.3f}L)")
-        ax_top.plot(onnx["xs"], onnx["ys"], color="#38bdf8", linestyle="-", linewidth=2.0, label=f"ONNX ({onnx['rmse_rel']:.3f}L)")
+        ax_top.add_patch(
+            Rectangle((-h, -h), 2 * h, 2 * h, fill=False, edgecolor=_MATLAB_CRIMSON, linestyle="--", linewidth=1.0)
+        )
+        ax_top.plot(onnx["ref_xy"][:, 0], onnx["ref_xy"][:, 1], color="#000000", linestyle="--", linewidth=0.95, alpha=0.75, label="Ref")
+        ax_top.plot(base["xs"], base["ys"], color=_MATLAB_ORANGE, linestyle="--", linewidth=1.35, label=f"Base ({base['rmse_rel']:.3f}L)")
+        ax_top.plot(onnx["xs"], onnx["ys"], color=_MATLAB_BLUE, linestyle="-", linewidth=1.9, label=f"ONNX ({onnx['rmse_rel']:.3f}L)")
         improv = (1.0 - onnx["rmse_rel"] / max(base["rmse_rel"], 1e-6)) * 100.0
         zs = " [0-shot]" if sz_label == "1.0m" else ""
-        ax_top.set_title(f"{sz_label}{zs} — {onnx['traj_type']} ({improv:+.0f}%)", color="#f1f5f9", fontsize=9.5, fontweight="bold")
-        ax_top.legend(loc="lower right", fontsize=7.2, facecolor="#0f172a", edgecolor="#334155", labelcolor="#f1f5f9")
+        ax_top.set_title(f"({chr(97 + col)}) {sz_label}{zs} — {onnx['traj_type']} ({improv:+.0f}%)", color="#000000", fontsize=9.3, fontweight="bold")
+        leg_t = ax_top.legend(
+            loc="lower right",
+            fontsize=7.3,
+            facecolor="#ffffff",
+            edgecolor="#000000",
+            framealpha=0.94,
+            fancybox=False,
+        )
+        leg_t.get_frame().set_linewidth(0.75)
 
         ax_bot = axes[1, col]
-        ax_bot.set_facecolor("#111827")
+        _apply_matlab_axes_style(ax_bot)
         t_b = np.arange(len(base["ctes_rel"])) * 0.05
         t_o = np.arange(len(onnx["ctes_rel"])) * 0.05
-        ax_bot.plot(t_b, base["ctes_rel"] * 100.0, color="#fb923c", linestyle="--", linewidth=1.2, alpha=0.85, label="Base")
-        ax_bot.plot(t_o, onnx["ctes_rel"] * 100.0, color="#38bdf8", linewidth=1.6, label="Stage-2 ONNX")
+        ax_bot.plot(t_b, base["ctes_rel"] * 100.0, color=_MATLAB_ORANGE, linestyle="--", linewidth=1.25, label="Base Law")
+        ax_bot.plot(t_o, onnx["ctes_rel"] * 100.0, color=_MATLAB_BLUE, linestyle="-", linewidth=1.65, label="Stage-2 ONNX")
 
-        # Shade slip patches and blackout windows
         for i in range(len(t_o)):
             if onnx["slip_active"][i]:
-                ax_bot.axvspan(t_o[i], t_o[i] + 0.05, color="#a855f7", alpha=0.14, linewidth=0)
+                ax_bot.axvspan(t_o[i], t_o[i] + 0.05, color="#e9d5ff", alpha=0.45, linewidth=0)
             if onnx["blackout"][i]:
-                ax_bot.axvspan(t_o[i], t_o[i] + 0.05, color="#ef4444", alpha=0.28, linewidth=0)
+                ax_bot.axvspan(t_o[i], t_o[i] + 0.05, color="#fecaca", alpha=0.55, linewidth=0)
         jump_idxs = np.where(onnx["payload_jumped"])[0]
         if len(jump_idxs) > 0:
-            ax_bot.axvline(t_o[jump_idxs[0]], color="#f59e0b", linestyle=":", linewidth=1.4, label="Payload jump")
+            ax_bot.axvline(t_o[jump_idxs[0]], color=_MATLAB_GOLD, linestyle=":", linewidth=1.6, label="Payload jump")
 
-        ax_bot.set_xlabel("Time [s]", color="#cbd5e1", fontsize=8)
+        ax_bot.set_xlabel("Time [s]", color="#000000", fontsize=8.2)
         if col == 0:
-            ax_bot.set_ylabel("Cross-track error [% of L]", color="#cbd5e1", fontsize=8)
-        ax_bot.grid(True, color="#1f2937", linestyle=":", linewidth=0.7)
-        ax_bot.tick_params(colors="#94a3b8", labelsize=7.5)
-        for sp in ax_bot.spines.values():
-            sp.set_color("#334155")
-        ax_bot.legend(loc="upper right", fontsize=7.0, facecolor="#0f172a", edgecolor="#334155", labelcolor="#f1f5f9")
+            ax_bot.set_ylabel("Cross-Track Error [% L]", color="#000000", fontsize=8.2)
+        leg_b = ax_bot.legend(
+            loc="upper right",
+            fontsize=7.2,
+            facecolor="#ffffff",
+            edgecolor="#000000",
+            framealpha=0.94,
+            fancybox=False,
+        )
+        leg_b.get_frame().set_linewidth(0.75)
 
     out_png.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(out_png, facecolor=fig.get_facecolor())
+    fig.savefig(out_png, facecolor="#ffffff")
     plt.close(fig)
     print(f"[Summary PNG] Saved {out_png}")
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Render 4-size Stage-2 ONNX vs Base Law videos.")
+    parser = argparse.ArgumentParser(description="Render 4-size Stage-2 ONNX vs Base Law videos (MATLAB/Simulink style).")
     parser.add_argument("--config", type=str, default="configs/train_universal.yaml")
     parser.add_argument("--stage", type=str, default="stage2_payload_slip_stress")
     parser.add_argument("--onnx", type=str, default="models/anyagv_stage2_3m.onnx")
     parser.add_argument("--out-dir", type=str, default="outputs/stage2_gated/videos")
+    parser.add_argument("--assets-dir", type=str, default="assets", help="Sync README demo GIF & summary PNGs here")
     parser.add_argument("--fps", type=int, default=20)
     args = parser.parse_args()
 
@@ -435,8 +564,8 @@ def main() -> None:
 
     specs = dict(get_eval_robot_specs())
     out_dir = Path(args.out_dir)
+    assets_dir = Path(args.assets_dir) if args.assets_dir else None
 
-    # Video 1: All 4 AGV sizes on figure-eight (hardest crossing + curvature reversal) under Stage-2 stress
     eight_panels = [
         ("17cm", specs["17cm"], "eight", 2026 + 0 * 100 + 1 * 11),
         ("40cm", specs["40cm"], "eight", 2026 + 1 * 100 + 1 * 11),
@@ -448,17 +577,18 @@ def main() -> None:
         dr,
         sess,
         out_dir / "stage2_4size_eight_stress.mp4",
-        title="anyAGV Stage-2 Stress Showcase (Figure-Eight Crossing, 17cm -> 1.0m Zero-Shot)",
+        title="anyAGV Stage-2 Stress Simulation — Figure-Eight Tracking (17cm to 1.0m Zero-Shot)",
+        out_gif=(assets_dir / "anyagv_stage2_demo.gif") if assets_dir is not None else None,
         max_steps=300,
         fps=args.fps,
     )
+    eight_png = out_dir / "stage2_4size_eight_summary.png"
     render_summary_png(
         eight_runs,
-        out_dir / "stage2_4size_eight_summary.png",
-        title="anyAGV Stage-2 ONNX vs Base Law — Figure-Eight Stress (Red=Blackout, Purple=Slip Patch, Amber=Payload Jump)",
+        eight_png,
+        title="anyAGV Stage-2 ONNX vs Base Law — Figure-Eight Stress (Shading: Red=Blackout, Purple=Slip Patch, Dotted=Payload Jump)",
     )
 
-    # Video 2: Diverse trajectories across all 4 sizes (butterfly, rounded_rect, circle, open_point_to_point)
     mixed_panels = [
         ("17cm", specs["17cm"], "butterfly", 2026 + 0 * 100 + 2 * 11),
         ("40cm", specs["40cm"], "rounded_rect", 2026 + 1 * 100 + 3 * 11),
@@ -470,25 +600,22 @@ def main() -> None:
         dr,
         sess,
         out_dir / "stage2_4size_multi_traj_stress.mp4",
-        title="anyAGV Stage-2 Stress Showcase (4 Trajectories × 4 Scales, Single ONNX)",
+        title="anyAGV Stage-2 Stress Simulation — Multi-Trajectory Tracking (Single ONNX, 4 Scales)",
         max_steps=300,
         fps=args.fps,
     )
+    mixed_png = out_dir / "stage2_4size_multi_traj_summary.png"
     render_summary_png(
         mixed_runs,
-        out_dir / "stage2_4size_multi_traj_summary.png",
-        title="anyAGV Stage-2 ONNX vs Base Law — Multi-Trajectory Stress (Red=Blackout, Purple=Slip Patch, Amber=Payload Jump)",
+        mixed_png,
+        title="anyAGV Stage-2 ONNX vs Base Law — Multi-Trajectory Stress (Shading: Red=Blackout, Purple=Slip Patch, Dotted=Payload Jump)",
     )
 
-    print("\n=== Rendered Video Metrics Summary ===")
-    for lbl, runs in (("Video 1 (Figure-Eight)", eight_runs), ("Video 2 (Multi-Traj)", mixed_runs)):
-        print(f"  {lbl}:")
-        for sz, base, onnx in runs:
-            improv = (1.0 - onnx["rmse_rel"] / max(base["rmse_rel"], 1e-6)) * 100.0
-            print(
-                f"    [{sz:4s} | {onnx['traj_type']:19s}] Base={base['rmse_rel']:.4f}L ({base['rmse_mm']:5.1f}mm) -> "
-                f"ONNX={onnx['rmse_rel']:.4f}L ({onnx['rmse_mm']:5.1f}mm) | {improv:+5.1f}% | OOB={onnx['any_oob']}"
-            )
+    if assets_dir is not None:
+        assets_dir.mkdir(parents=True, exist_ok=True)
+        (assets_dir / "stage2_4size_eight_summary.png").write_bytes(eight_png.read_bytes())
+        (assets_dir / "stage2_4size_multi_traj_summary.png").write_bytes(mixed_png.read_bytes())
+        print(f"[Assets Sync] Updated PNG posters in {assets_dir}")
 
 
 if __name__ == "__main__":
