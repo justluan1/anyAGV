@@ -1,0 +1,104 @@
+name: CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+jobs:
+  lint-and-hygiene:
+    name: Lint & Repo Hygiene
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install ruff
+        run: python -m pip install --upgrade pip && pip install ruff
+
+      - name: Bytecode compile check
+        run: python -m compileall -q anyagv scripts tests
+
+      - name: Ruff static analysis (critical bugs & undefined names)
+        run: ruff check anyagv scripts tests --select E9,F63,F7,F82
+
+      - name: Check no local machine paths leaked
+        run: |
+          if git grep -I -nE "D:\\\\|C:\\\\|Users\\\\Lenovo|04_References" -- README.md README_VI.md ARCHITECTURE.md anyagv/ configs/ models/ scripts/ tests/; then
+            echo "Found hardcoded local machine path!"
+            exit 1
+          fi
+
+  test-matrix:
+    name: Test Suite (${{ matrix.os }})
+    needs: lint-and-hygiene
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run pytest suite
+        run: pytest tests/ -q
+
+  onnx-4size-smoke:
+    name: Single-ONNX 4-Size Smoke Test
+    needs: lint-and-hygiene
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Verify single ONNX inference across 17cm, 40cm, 70cm & 1.0m AGVs
+        run: |
+          python -c "
+          import numpy as np, onnxruntime as ort
+          from anyagv.control.onnx_controller import AnyAGVOnnxController
+          from anyagv.training.eval_stage1 import get_eval_robot_specs
+          from anyagv.trajectories import ReferenceTrajectory, TrajectorySpec
+
+          for model_path in ('models/anyagv_stage1_1m.onnx', 'models/anyagv_stage2_3m.onnx'):
+              sess = ort.InferenceSession(model_path, providers=['CPUExecutionProvider'])
+              out = sess.run(['residual_action'], {'raw_obs': np.zeros((1, 116), dtype=np.float32)})[0]
+              assert out.shape == (1, 2) and np.all(np.isfinite(out)), f'{model_path}: {out}'
+              for sz, spec in get_eval_robot_specs():
+                  ctrl = AnyAGVOnnxController(spec, onnx_path=model_path)
+                  traj = ReferenceTrajectory(TrajectorySpec.from_robot(spec, traj_type='circle', rel_scale=0.55, rel_speed=0.60))
+                  x, y, th, v, w = traj.query(0.0)
+                  for _ in range(30):
+                      vc, wc = ctrl.step(x, y, th, v, w, traj, cam_stale=False)
+                      assert np.isfinite(vc) and np.isfinite(wc)
+                      x += vc * np.cos(th) * spec.dt_outer_s
+                      y += vc * np.sin(th) * spec.dt_outer_s
+                      th += wc * spec.dt_outer_s
+                      v, w = vc, wc
+              print('ONNX 4-size smoke OK:', model_path)
+          "

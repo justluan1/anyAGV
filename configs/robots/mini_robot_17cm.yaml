@@ -1,0 +1,17 @@
+name: mini_robot_17cm
+wheel_radius_m: 0.034
+axle_track_m: 0.171
+body_radius_m: 0.100
+v_max_ms: 0.50
+v_min_ms: -0.10
+w_max_rads: 3.05
+a_lat_max_ms2: 0.28
+a_brake_max_ms2: 0.78
+j_max_ms3: 12.0
+j_w_max_rads3: 80.0
+workspace_half_m: 0.50
+dt_outer_s: 0.05
+dt_inner_s: 0.02
+nominal_mass_kg: 1.0
+nominal_yaw_inertia_kgm2: 0.008
+nominal_motor_lag_s: 0.05

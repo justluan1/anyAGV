@@ -1,0 +1,17 @@
+name: agv_40cm
+wheel_radius_m: 0.080
+axle_track_m: 0.400
+body_radius_m: 0.260
+v_max_ms: 1.20
+v_min_ms: -0.30
+w_max_rads: 2.60
+a_lat_max_ms2: 0.65
+a_brake_max_ms2: 1.80
+j_max_ms3: 14.0
+j_w_max_rads3: 70.0
+workspace_half_m: 1.50
+dt_outer_s: 0.05
+dt_inner_s: 0.02
+nominal_mass_kg: 18.0
+nominal_yaw_inertia_kgm2: 0.65
+nominal_motor_lag_s: 0.10

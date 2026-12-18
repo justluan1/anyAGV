@@ -1,0 +1,19 @@
+cff-version: 1.2.0
+message: "If you use this software in your research or robotics project, please cite it as below."
+title: "anyAGV: Scale-Invariant Physics-Informed Residual RL & Aegis Safety-Shielded Control for Any Differential-Drive AGV (v0.1.0)"
+version: 0.1.0
+date-released: 2026-12-18
+license: MIT
+repository-code: "https://github.com/justluan1/anyAGV"
+authors:
+  - alias: "justluan1"
+keywords:
+  - reinforcement-learning
+  - residual-rl
+  - buckingham-pi
+  - scale-invariance
+  - rapid-motor-adaptation
+  - control-barrier-function
+  - differential-drive
+  - agv
+  - sim-to-real

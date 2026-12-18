@@ -1,0 +1,17 @@
+name: heavy_70cm
+wheel_radius_m: 0.140
+axle_track_m: 0.700
+body_radius_m: 0.450
+v_max_ms: 2.00
+v_min_ms: -0.50
+w_max_rads: 2.20
+a_lat_max_ms2: 1.10
+a_brake_max_ms2: 2.80
+j_max_ms3: 16.0
+j_w_max_rads3: 60.0
+workspace_half_m: 3.00
+dt_outer_s: 0.05
+dt_inner_s: 0.02
+nominal_mass_kg: 75.0
+nominal_yaw_inertia_kgm2: 6.50
+nominal_motor_lag_s: 0.16
