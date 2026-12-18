@@ -89,6 +89,8 @@ def _run_rollout(
 
     xs: List[float] = [float(env.plant.x)]
     ys: List[float] = [float(env.plant.y)]
+    xrs: List[float] = [float(env.plant.x)]
+    yrs: List[float] = [float(env.plant.y)]
     ths: List[float] = [float(env.plant.theta)]
     vs: List[float] = [float(env.plant.v_long)]
     ctes_rel: List[float] = [0.0]
@@ -109,8 +111,12 @@ def _run_rollout(
             act = np.asarray(sess.run(["residual_action"], {"raw_obs": raw_actor})[0][0], dtype=np.float32)
 
         obs, _, term, trunc, info = env.step(act)
+        s_cur = float(env._cached_base[0])
+        _, _, xr_cur, yr_cur, _, _, _, _ = env.traj.project_spatial(env.plant.x, env.plant.y, s_prev=s_cur)
         xs.append(float(env.plant.x))
         ys.append(float(env.plant.y))
+        xrs.append(float(xr_cur))
+        yrs.append(float(yr_cur))
         ths.append(float(env.plant.theta))
         vs.append(float(info["v_true_ms"]))
         ctes_rel.append(float(info["cte_rel_l"]))
@@ -137,6 +143,8 @@ def _run_rollout(
         "slope_deg": slope_deg,
         "xs": np.asarray(xs),
         "ys": np.asarray(ys),
+        "xrs": np.asarray(xrs),
+        "yrs": np.asarray(yrs),
         "ths": np.asarray(ths),
         "vs": np.asarray(vs),
         "ctes_rel": np.asarray(ctes_rel),
@@ -247,19 +255,19 @@ def render_4size_video(
                 alpha=0.85,
             )
         )
-        # Reference trajectory
+        # Trails (Base -> ONNX -> crisp black dashed Reference ON TOP so tracking tightness is directly visible)
+        (base_line,) = ax.plot([], [], color=_MATLAB_ORANGE, linestyle="--", linewidth=1.45, alpha=0.85, zorder=3)
+        (onnx_line,) = ax.plot([], [], color=_MATLAB_BLUE, linestyle="-", linewidth=2.3, alpha=0.95, zorder=4)
+
+        # Reference trajectory drawn on top of trails
         ref_xy = onnx["ref_xy"]
-        ax.plot(ref_xy[:, 0], ref_xy[:, 1], color="#000000", linestyle="--", linewidth=1.0, alpha=0.75)
+        ax.plot(ref_xy[:, 0], ref_xy[:, 1], color="#000000", linestyle=(0, (4, 3)), linewidth=1.05, alpha=0.88, zorder=6)
         if onnx["traj_type"] == "open_point_to_point":
             gx, gy = onnx["goal_xy"]
             ax.add_patch(
-                Circle((gx, gy), 0.25 * spec.axle_track_m, fill=False, edgecolor=_MATLAB_GREEN, linewidth=1.2)
+                Circle((gx, gy), 0.25 * spec.axle_track_m, fill=False, edgecolor=_MATLAB_GREEN, linewidth=1.2, zorder=6)
             )
-            ax.plot(gx, gy, marker="+", color=_MATLAB_GREEN, markersize=8, markeredgewidth=1.4)
-
-        # Trails
-        (base_line,) = ax.plot([], [], color=_MATLAB_ORANGE, linestyle="--", linewidth=1.45, alpha=0.85)
-        (onnx_line,) = ax.plot([], [], color=_MATLAB_BLUE, linestyle="-", linewidth=2.0, alpha=0.98)
+            ax.plot(gx, gy, marker="+", color=_MATLAB_GREEN, markersize=8, markeredgewidth=1.4, zorder=6)
 
         # Base ghost robot marker
         base_dot = Circle(
@@ -471,73 +479,98 @@ def render_summary_png(
     out_png: Path,
     title: str,
 ) -> None:
-    """Save a crisp IEEE/MATLAB-style 2x4 poster (top: trajectories, bottom: CTE/L time series)."""
+    """Save a crisp IEEE/MATLAB 4x4 poster: 2D (x,y), x(t) vs x_ref, y(t) vs y_ref, and CTE/L."""
     plt.rcParams["font.family"] = "DejaVu Sans"
-    fig, axes = plt.subplots(2, 4, figsize=(16.0, 7.6), dpi=140, facecolor="#ffffff")
-    fig.subplots_adjust(left=0.048, right=0.985, top=0.885, bottom=0.085, wspace=0.25, hspace=0.32)
-    fig.suptitle(title, color="#000000", fontsize=13.0, fontweight="bold", y=0.96)
+    fig, axes = plt.subplots(4, 4, figsize=(16.0, 12.2), dpi=140, facecolor="#ffffff")
+    fig.subplots_adjust(left=0.052, right=0.985, top=0.925, bottom=0.052, wspace=0.25, hspace=0.34)
+    fig.suptitle(title, color="#000000", fontsize=13.0, fontweight="bold", y=0.972)
+
+    def _shade_events(ax: plt.Axes, t_o: np.ndarray, onnx: Dict[str, Any], label_jump: bool = False) -> None:
+        for i in range(len(t_o)):
+            if onnx["slip_active"][i]:
+                ax.axvspan(t_o[i], t_o[i] + 0.05, color="#e9d5ff", alpha=0.40, linewidth=0, zorder=0)
+            if onnx["blackout"][i]:
+                ax.axvspan(t_o[i], t_o[i] + 0.05, color="#fecaca", alpha=0.52, linewidth=0, zorder=0)
+        jump_idxs = np.where(onnx["payload_jumped"])[0]
+        if len(jump_idxs) > 0:
+            ax.axvline(
+                t_o[jump_idxs[0]],
+                color=_MATLAB_GOLD,
+                linestyle=":",
+                linewidth=1.5,
+                label=("Payload jump" if label_jump else None),
+                zorder=2,
+            )
 
     for col, (sz_label, base, onnx) in enumerate(runs):
         spec: RobotSpec = onnx["spec"]
         h = spec.workspace_half_m
         lim = h * 1.10
+        t_b = np.arange(len(base["xs"])) * 0.05
+        t_o = np.arange(len(onnx["xs"])) * 0.05
 
-        ax_top = axes[0, col]
-        _apply_matlab_axes_style(ax_top)
-        ax_top.set_xlim(-lim, lim)
-        ax_top.set_ylim(-lim, lim)
-        ax_top.set_aspect("equal", adjustable="box")
-        ax_top.set_xlabel("x [m]", color="#000000", fontsize=8.2, labelpad=2)
+        # Row 0: 2D (x, y) trajectory with black dashed Reference drawn ON TOP of ONNX blue curve
+        ax0 = axes[0, col]
+        _apply_matlab_axes_style(ax0)
+        ax0.set_xlim(-lim, lim)
+        ax0.set_ylim(-lim, lim)
+        ax0.set_aspect("equal", adjustable="box")
+        ax0.set_xlabel("x [m]", color="#000000", fontsize=8.0, labelpad=2)
         if col == 0:
-            ax_top.set_ylabel("y [m]", color="#000000", fontsize=8.2, labelpad=2)
+            ax0.set_ylabel("y [m]", color="#000000", fontsize=8.2, labelpad=2)
 
-        ax_top.add_patch(
-            Rectangle((-h, -h), 2 * h, 2 * h, fill=False, edgecolor=_MATLAB_CRIMSON, linestyle="--", linewidth=1.0)
+        ax0.add_patch(
+            Rectangle((-h, -h), 2 * h, 2 * h, fill=False, edgecolor=_MATLAB_CRIMSON, linestyle="--", linewidth=1.0, zorder=2)
         )
-        ax_top.plot(onnx["ref_xy"][:, 0], onnx["ref_xy"][:, 1], color="#000000", linestyle="--", linewidth=0.95, alpha=0.75, label="Ref")
-        ax_top.plot(base["xs"], base["ys"], color=_MATLAB_ORANGE, linestyle="--", linewidth=1.35, label=f"Base ({base['rmse_rel']:.3f}L)")
-        ax_top.plot(onnx["xs"], onnx["ys"], color=_MATLAB_BLUE, linestyle="-", linewidth=1.9, label=f"ONNX ({onnx['rmse_rel']:.3f}L)")
+        ax0.plot(base["xs"], base["ys"], color=_MATLAB_ORANGE, linestyle="--", linewidth=1.35, label=f"Base ({base['rmse_rel']:.3f}L)", zorder=3)
+        ax0.plot(onnx["xs"], onnx["ys"], color=_MATLAB_BLUE, linestyle="-", linewidth=2.2, label=f"ONNX ({onnx['rmse_rel']:.3f}L)", zorder=4)
+        ax0.plot(onnx["ref_xy"][:, 0], onnx["ref_xy"][:, 1], color="#000000", linestyle=(0, (4, 3)), linewidth=1.05, alpha=0.90, label="Ref", zorder=6)
         improv = (1.0 - onnx["rmse_rel"] / max(base["rmse_rel"], 1e-6)) * 100.0
         zs = " [0-shot]" if sz_label == "1.0m" else ""
-        ax_top.set_title(f"({chr(97 + col)}) {sz_label}{zs} — {onnx['traj_type']} ({improv:+.0f}%)", color="#000000", fontsize=9.3, fontweight="bold")
-        leg_t = ax_top.legend(
-            loc="lower right",
-            fontsize=7.3,
-            facecolor="#ffffff",
-            edgecolor="#000000",
-            framealpha=0.94,
-            fancybox=False,
-        )
-        leg_t.get_frame().set_linewidth(0.75)
+        ax0.set_title(f"({chr(97 + col)}) {sz_label}{zs} — {onnx['traj_type']} ({improv:+.0f}%)", color="#000000", fontsize=9.3, fontweight="bold")
+        leg0 = ax0.legend(loc="lower right", fontsize=7.0, facecolor="#ffffff", edgecolor="#000000", framealpha=0.94, fancybox=False)
+        leg0.get_frame().set_linewidth(0.75)
 
-        ax_bot = axes[1, col]
-        _apply_matlab_axes_style(ax_bot)
-        t_b = np.arange(len(base["ctes_rel"])) * 0.05
-        t_o = np.arange(len(onnx["ctes_rel"])) * 0.05
-        ax_bot.plot(t_b, base["ctes_rel"] * 100.0, color=_MATLAB_ORANGE, linestyle="--", linewidth=1.25, label="Base Law")
-        ax_bot.plot(t_o, onnx["ctes_rel"] * 100.0, color=_MATLAB_BLUE, linestyle="-", linewidth=1.65, label="Stage-2 ONNX")
-
-        for i in range(len(t_o)):
-            if onnx["slip_active"][i]:
-                ax_bot.axvspan(t_o[i], t_o[i] + 0.05, color="#e9d5ff", alpha=0.45, linewidth=0)
-            if onnx["blackout"][i]:
-                ax_bot.axvspan(t_o[i], t_o[i] + 0.05, color="#fecaca", alpha=0.55, linewidth=0)
-        jump_idxs = np.where(onnx["payload_jumped"])[0]
-        if len(jump_idxs) > 0:
-            ax_bot.axvline(t_o[jump_idxs[0]], color=_MATLAB_GOLD, linestyle=":", linewidth=1.6, label="Payload jump")
-
-        ax_bot.set_xlabel("Time [s]", color="#000000", fontsize=8.2)
+        # Row 1: x(t) tracking vs black dashed x_ref(t)
+        ax1 = axes[1, col]
+        _apply_matlab_axes_style(ax1)
+        _shade_events(ax1, t_o, onnx, label_jump=False)
+        ax1.plot(t_b, base["xs"], color=_MATLAB_ORANGE, linestyle="--", linewidth=1.25, label="Base x", zorder=3)
+        ax1.plot(t_o, onnx["xs"], color=_MATLAB_BLUE, linestyle="-", linewidth=2.0, label="ONNX x", zorder=4)
+        ax1.plot(t_o, onnx["xrs"], color="#000000", linestyle=(0, (4, 3)), linewidth=1.1, alpha=0.92, label="Ref x_ref", zorder=6)
         if col == 0:
-            ax_bot.set_ylabel("Cross-Track Error [% L]", color="#000000", fontsize=8.2)
-        leg_b = ax_bot.legend(
-            loc="upper right",
-            fontsize=7.2,
-            facecolor="#ffffff",
-            edgecolor="#000000",
-            framealpha=0.94,
-            fancybox=False,
-        )
-        leg_b.get_frame().set_linewidth(0.75)
+            ax1.set_ylabel("x(t) [m]", color="#000000", fontsize=8.2)
+        y1_lo, y1_hi = ax1.get_ylim()
+        ax1.set_ylim(y1_lo, y1_hi + 0.24 * max(y1_hi - y1_lo, 1e-3))
+        leg1 = ax1.legend(loc="upper right", fontsize=6.9, ncol=3, columnspacing=0.7, handlelength=1.8, facecolor="#ffffff", edgecolor="#000000", framealpha=0.92, fancybox=False)
+        leg1.get_frame().set_linewidth(0.7)
+
+        # Row 2: y(t) tracking vs black dashed y_ref(t)
+        ax2 = axes[2, col]
+        _apply_matlab_axes_style(ax2)
+        _shade_events(ax2, t_o, onnx, label_jump=False)
+        ax2.plot(t_b, base["ys"], color=_MATLAB_ORANGE, linestyle="--", linewidth=1.25, label="Base y", zorder=3)
+        ax2.plot(t_o, onnx["ys"], color=_MATLAB_BLUE, linestyle="-", linewidth=2.0, label="ONNX y", zorder=4)
+        ax2.plot(t_o, onnx["yrs"], color="#000000", linestyle=(0, (4, 3)), linewidth=1.1, alpha=0.92, label="Ref y_ref", zorder=6)
+        if col == 0:
+            ax2.set_ylabel("y(t) [m]", color="#000000", fontsize=8.2)
+        y2_lo, y2_hi = ax2.get_ylim()
+        ax2.set_ylim(y2_lo, y2_hi + 0.24 * max(y2_hi - y2_lo, 1e-3))
+        leg2 = ax2.legend(loc="upper right", fontsize=6.9, ncol=3, columnspacing=0.7, handlelength=1.8, facecolor="#ffffff", edgecolor="#000000", framealpha=0.92, fancybox=False)
+        leg2.get_frame().set_linewidth(0.7)
+
+        # Row 3: Cross-Track Error [% L] with zero-error reference dashed line
+        ax3 = axes[3, col]
+        _apply_matlab_axes_style(ax3)
+        _shade_events(ax3, t_o, onnx, label_jump=True)
+        ax3.axhline(0.0, color="#000000", linestyle="--", linewidth=0.8, alpha=0.75, zorder=2)
+        ax3.plot(t_b, base["ctes_rel"] * 100.0, color=_MATLAB_ORANGE, linestyle="--", linewidth=1.25, label="Base Law", zorder=3)
+        ax3.plot(t_o, onnx["ctes_rel"] * 100.0, color=_MATLAB_BLUE, linestyle="-", linewidth=1.75, label="Stage-2 ONNX", zorder=4)
+        ax3.set_xlabel("Time [s]", color="#000000", fontsize=8.2)
+        if col == 0:
+            ax3.set_ylabel("CTE [% L]", color="#000000", fontsize=8.2)
+        leg3 = ax3.legend(loc="upper right", fontsize=7.0, facecolor="#ffffff", edgecolor="#000000", framealpha=0.94, fancybox=False)
+        leg3.get_frame().set_linewidth(0.75)
 
     out_png.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(out_png, facecolor="#ffffff")
