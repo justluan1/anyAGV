@@ -335,14 +335,14 @@ def _render_classical_chart(classical: Dict[str, Dict[str, Any]], out_png: Path)
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(13.6, 5.2), dpi=150, facecolor="#ffffff")
     fig.subplots_adjust(left=0.065, right=0.975, top=0.86, bottom=0.19, wspace=0.26)
     fig.suptitle(
-        "Classical Controllers vs anyAGV v0.2.0 — 13 Trajectories × 4 Scales (52 Stage-2 Stress Episodes)",
+        "Classical Controllers vs anyAGV v0.3.0 — 13 Trajectories × 4 Scales (52 Stage-2 Stress Episodes)",
         color="#000000",
         fontsize=12.0,
         fontweight="bold",
         y=0.955,
     )
 
-    order = ["Kanayama", "Backstepping", "Adaptive SMC", "NMPC (H=8)", "Base Law", "anyAGV v0.2.0", "anyAGV + 4L"]
+    order = ["Kanayama", "Backstepping", "Adaptive SMC", "NMPC (H=8)", "Base Law", "anyAGV v0.3.0", "anyAGV + 4L"]
     names = [k for k in order if k in classical]
     x = np.arange(len(names))
     w = 0.26
@@ -374,7 +374,7 @@ def _render_classical_chart(classical: Dict[str, Dict[str, Any]], out_png: Path)
         "Adaptive SMC": (_MATLAB_CRIMSON, "D"),
         "NMPC (H=8)": (_MATLAB_ORANGE, "v"),
         "Base Law": ("#555555", "o"),
-        "anyAGV v0.2.0": (_MATLAB_BLUE, "*"),
+        "anyAGV v0.3.0": (_MATLAB_BLUE, "*"),
         "anyAGV + 4L": (_MATLAB_GREEN, "P"),
     }
     offsets = {
@@ -383,7 +383,7 @@ def _render_classical_chart(classical: Dict[str, Dict[str, Any]], out_png: Path)
         "Adaptive SMC": (1.28, -0.35, "left"),
         "NMPC (H=8)": (0.85, 1.55, "center"),
         "Base Law": (1.25, 0.90, "left"),
-        "anyAGV v0.2.0": (1.35, -1.45, "left"),
+        "anyAGV v0.3.0": (1.35, -1.45, "left"),
         "anyAGV + 4L": (1.35, 1.35, "left"),
     }
     for k in names:
@@ -440,7 +440,7 @@ def _render_ablation_chart(
         ("Base Law", _MATLAB_ORANGE, "--", "s"),
         ("No-Buckingham (Raw RMA)", _MATLAB_CRIMSON, "-.", "^"),
         ("No-RMA (Pure Buck-Pi)", _MATLAB_PURPLE, ":", "D"),
-        ("anyAGV v0.2.0 Full", _MATLAB_BLUE, "-", "o"),
+        ("anyAGV v0.3.0 Full", _MATLAB_BLUE, "-", "o"),
     ]
     for lbl, col, ls, mk in styles:
         if lbl not in gap1:
@@ -460,7 +460,7 @@ def _render_ablation_chart(
 
     # Panel (b): Modular 4-Layer Parallel Enhancer Ablation
     _apply_matlab_style(ax2)
-    e_order = ["v0.2.0 Base+ONNX", "+SpatialILC", "+GainCal", "+AdaptiveEMA", "+AntiStiction", "Full +4L Enhancer"]
+    e_order = ["v0.3.0 Base+ONNX", "+SpatialILC", "+GainCal", "+AdaptiveEMA", "+AntiStiction", "Full +4L Enhancer"]
     e_names = [k for k in e_order if k in enhancer_abl]
     xe = np.arange(len(e_names))
     w = 0.34
@@ -492,7 +492,7 @@ def main() -> None:
     parser.add_argument("--stage", type=str, default="stage2_payload_slip_stress")
     parser.add_argument("--onnx", type=str, default="models/anyagv_stage2_3m.onnx")
     parser.add_argument("--ablation-root", type=str, default="outputs/ablations")
-    parser.add_argument("--out-json", type=str, default="outputs/benchmarks/v020_full_benchmark.json")
+    parser.add_argument("--out-json", type=str, default="outputs/benchmarks/v030_full_benchmark.json")
     parser.add_argument("--assets-dir", type=str, default="assets")
     args = parser.parse_args()
 
@@ -503,20 +503,20 @@ def main() -> None:
     opts.intra_op_num_threads = 1
     sess = ort.InferenceSession(args.onnx, sess_options=opts, providers=["CPUExecutionProvider"])
 
-    print("\n=== 1. CLASSICAL CONTROLLERS vs anyAGV v0.2.0 (13 Trajs x 4 Sizes = 52 Stress Episodes) ===")
+    print("\n=== 1. CLASSICAL CONTROLLERS vs anyAGV v0.3.0 (13 Trajs x 4 Sizes = 52 Stress Episodes) ===")
     classical: Dict[str, Dict[str, Any]] = {}
     classical["Kanayama"] = _eval_classical_controller("Kanayama", KanayamaController, dr)
     classical["Backstepping"] = _eval_classical_controller("Backstepping", BacksteppingController, dr)
     classical["Adaptive SMC"] = _eval_classical_controller("Adaptive SMC", AdaptiveSMCController, dr)
     classical["NMPC (H=8)"] = _eval_classical_controller("NMPC (H=8)", NMPCController, dr)
     classical["Base Law"] = _eval_rl_or_base("Base Law", dr)
-    classical["anyAGV v0.2.0"] = _eval_rl_or_base("anyAGV v0.2.0", dr, onnx_sess=sess)
+    classical["anyAGV v0.3.0"] = _eval_rl_or_base("anyAGV v0.3.0", dr, onnx_sess=sess)
     classical["anyAGV + 4L"] = _eval_rl_or_base("anyAGV + 4L", dr, onnx_sess=sess, enhancer_cfg=ParallelEnhancerConfig())
 
     print("\n=== 2. GAP-1 SCIENTIFIC ABLATION (Buckingham-Pi vs RMA Synergy, Real Trained Models) ===")
     gap1: Dict[str, Dict[str, Any]] = {
         "Base Law": classical["Base Law"],
-        "anyAGV v0.2.0 Full": classical["anyAGV v0.2.0"],
+        "anyAGV v0.3.0 Full": classical["anyAGV v0.3.0"],
     }
     abl_root = Path(args.ablation_root)
     for key_lbl, sub, mode in (
@@ -537,7 +537,7 @@ def main() -> None:
 
     print("\n=== 3. MODULAR 4-LAYER PARALLEL ENHANCER ABLATION ===")
     enhancer_abl: Dict[str, Dict[str, Any]] = {
-        "v0.2.0 Base+ONNX": classical["anyAGV v0.2.0"],
+        "v0.3.0 Base+ONNX": classical["anyAGV v0.3.0"],
         "+SpatialILC": _eval_rl_or_base(
             "+SpatialILC",
             dr,

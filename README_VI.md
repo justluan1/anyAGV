@@ -1,4 +1,4 @@
-# anyAGV (`v0.2.0`)
+# anyAGV (`v0.3.0`)
 
 [![CI](https://github.com/justluan1/anyAGV/actions/workflows/ci.yml/badge.svg)](https://github.com/justluan1/anyAGV/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
@@ -6,22 +6,22 @@
 > Ngôn ngữ: [English](README.md) | **Tiếng Việt**
 
 **Lõi Điều khiển Residual RL Vật lý Bất biến Tỷ lệ & Lá chắn An toàn Aegis CBF cho Mọi AGV Dẫn động Vi sai.**  
-Phiên bản kế nhiệm tổng quát hóa từ [mobile_robot_tracking_rl](https://github.com/justluan1/mobile_robot_tracking_rl) (`v3.0`), thay thế toàn bộ hằng số gắn cứng của một robot đơn lẻ bằng **kiến trúc điều khiển & RL không thứ nguyên theo định lý Buckingham-$\Pi$**, cho phép **1 file ONNX duy nhất (`339 KB`)** chạy xuyên dải từ **mini-robot `17 cm` (`1 kg`) tới AGV công nghiệp `1.0 m` (`160 kg`, ngoại suy zero-shot)** trên **13 họ quỹ đạo (gồm 3 họ chưa từng thấy khi train)** dưới điều kiện sàn trơn, nhảy tải đột ngột, dốc `4°` và mất định vị `150–300 ms` — giữ **`0/52 OOB`**.
+Phiên bản kế nhiệm tổng quát hóa từ [mobile_robot_tracking_rl](https://github.com/justluan1/mobile_robot_tracking_rl) (`v3.0`), thay thế toàn bộ hằng số gắn cứng của một robot đơn lẻ bằng **kiến trúc điều khiển & RL không thứ nguyên theo định lý Buckingham-$\Pi$**, cho phép **1 file ONNX duy nhất (`339 KB`)** chạy xuyên dải từ **mini-robot `17 cm` (`1 kg`) tới AGV công nghiệp `1.0 m` (`160 kg`, ngoại suy zero-shot)** trên **13 họ quỹ đạo (gồm 3 họ chưa từng thấy khi train)** dưới điều kiện sàn trơn, nhảy tải đột ngột, dốc `4°` và mất định vị `150–300 ms` — giữ **`0/104 OOB`** trên cả 2 bộ seed Stress độc lập (`base_seed=2026` & `3000`).
 
 ![Demo 4 cỡ xe Stage-2](assets/anyagv_stage2_demo.gif)
 
 ---
 
-## Điểm mới của `v0.2.0` (Lõi Neo Không gian `s*` + Bộ Benchmark & Ablation Toàn diện)
+## Điểm mới của `v0.3.0` (Visual-Inertial Slip DOB, Hàm thưởng Bù trượt & Bộ hình IEEE `220 dpi`)
 
-1. **Neo cung đường không gian `s*` & Feedforward theo tốc độ hãm ([physics_base.py](anyagv/control/physics_base.py), [trajectories.py](anyagv/trajectories.py)):**
-   - Thay thế hoàn toàn tra cứu `t_ref` vòng hở bằng neo không gian trực tiếp `query_at_s(s_star)` và vá lỗi nội suy tại điểm khép vòng (`i0 = N-1 → 0`), triệt tiêu độ trôi pha tới `1.56 L` khi lên dốc/nhảy tải (`fourier_blob` giảm sai số **7.1×**: `0.2022 L → 0.0286 L`).
-   - Scale feedforward góc quay theo tốc độ đã hãm (`w_ff = vr_mod * kap_target`) và dùng phạt tốc độ đối xứng `|v - v_gov|/v_gov`, nâng tốc độ bám từ `~0.73` → **`0.90–0.96 × v_gov`** đồng thời giảm bão hòa action **~6×** (`20–55% → 5.2%`).
-2. **Mở rộng 10 họ quỹ đạo huấn luyện + 3 họ kiểm chứng Zero-Shot chưa từng thấy ([universal_env.py](anyagv/envs/universal_env.py)):**
-   - Mở rộng tập train lên `10` họ quỹ đạo đa dạng (`rel_scale ∈ [0.40, 0.64]`, `rel_speed ∈ [0.42, 0.80]`), tách riêng 3 họ phức tạp **`rose3`**, **`lissajous_2_3`**, **`star_petal`** để kiểm chứng zero-shot (`0.0281 L` RMSE — ngang/tốt hơn tập train!).
-3. **Bộ Benchmark Kinh điển & Ablation Khoa học đầy đủ ([classical_baselines.py](anyagv/control/classical_baselines.py), [eval_benchmarks_and_ablation.py](scripts/eval_benchmarks_and_ablation.py)):**
-   - Đối chiếu trực tiếp với **`Kanayama`**, **`Backstepping`**, **`Adaptive SMC`**, **`NMPC (H=8)`** và **`Base Law`** (đều chuẩn hóa theo `RobotSpec`) trên toàn bộ `13 × 4 = 52` episodes Stage-2 Stress.
-   - Chạy **Ablation Gap-1 được train thật** (*Pure Buckingham-$\Pi$ tắt RMA* vs *Raw-Units RMA tắt Buckingham-$\Pi$* vs *`anyAGV Full`*) + **Ablation 4 tầng Parallel Enhancer**.
+1. **Visual-Inertial Slip DOB & Tích phân CTE chống windup ([physics_base.py](anyagv/control/physics_base.py)):**
+   - Hòa trộn vận tốc góc thị giác `d(θ_obs)/dt` đã lọc gai vào bộ quan sát nhiễu DOB chuẩn Buckingham-$\Pi$ (100% không dùng privileged data), phát hiện trượt ngang mù encoder và cắt sai số **Base Law thuần `-33.6%`** (`0.1330 L → 0.0883 L`, vượt cả `Adaptive SMC` `0.1138 L` ngay cả khi chưa bật RL).
+   - Bổ sung tích phân CTE có kẹp biên (`ki_ey`) và tách riêng phanh lùi giữ dốc tại đích (`dist_fade`) khỏi hệ số tắt residual (`min(dist_goal, s_rem)`).
+2. **Hàm thưởng khung đất không phạt bù trượt & Vá sốc khởi động ([universal_env.py](anyagv/envs/universal_env.py), [onnx_controller.py](anyagv/control/onnx_controller.py)):**
+   - Đổi `cost_wheel` từ tốc độ bánh động học sang vận tốc khung đất `(v_long, w_true)`, thêm hạt nhân chính xác đa tầng (`σ = 0.020 / 0.065 L`) và góc hướng tinh (`σ_θ = 0.085 rad`).
+   - Vá triệt để lỗi khởi động `t=0`: làm ấm lịch sử, đồng bộ `core.prev_cmd = (v0, w0)`, và giữ `w_nom_filt` ở 2 bước đầu (`len(w_cmd_delay_q) < 2`), đạt **`0/104 OOB`** (`seed=2026`: **`0.0211 L`**, Unseen **`0.0198 L`**, `Head 0.056 rad`; `seed=3000`: **`0.0352 L`**, Unseen **`0.0254 L`**, `1.0 m [0-shot] 0.0170 L`).
+3. **Bộ hình chuẩn MATLAB / Simulink / IEEE (`220 dpi`) ([plot_publication_figures.py](scripts/plot_publication_figures.py)):**
+   - Thiết kế lại toàn bộ đồ thị với khung 2D auto-zoom sát quỹ đạo, vòng chưa đi màu xám nhạt + đường tham chiếu đứt đen trên cùng (`zorder=6`), thanh legend ngang hợp nhất, gộp nền nhiễu liên tục, và thêm **ma trận heatmap `13 quỹ đạo × 6 bộ điều khiển`**.
 
 ---
 
@@ -49,59 +49,62 @@ Tái lập hoàn toàn bằng `python scripts/eval_benchmarks_and_ablation.py`. 
 
 > **Kiểm chứng Zero-Shot kép:** Tập train chỉ dùng `L ∈ [0.14, 0.85] m` trên `10` họ quỹ đạo. Cả **AGV công nghiệp `1.0 m` (`160 kg`)** lẫn **`3` quỹ đạo đánh dấu `*` (`rose3`, `lissajous_2_3`, `star_petal`)** đều là kiểm thử **zero-shot chưa từng thấy**.
 
-### 1. Bộ điều khiển Kinh điển vs `anyAGV v0.2.0` (RMSE / Max tính theo bội số của `L`)
+### 1. Bộ điều khiển Kinh điển vs `anyAGV v0.3.0` (RMSE / Max tính theo bội số của `L`, `base_seed=3000`)
 
-![So sánh bộ điều khiển kinh điển vs anyAGV v0.2.0](assets/benchmark_classical_vs_anyagv.png)
+![So sánh bộ điều khiển kinh điển vs anyAGV v0.3.0](assets/benchmark_classical_vs_anyagv.png)
+![Ma trận Heatmap 13 quỹ đạo](assets/benchmark_per_trajectory_heatmap.png)
 
-| Quỹ đạo (`*` = Chưa từng thấy) | `Kanayama` | `Backstepping` | `Adaptive SMC` | `NMPC (H=8)` | `Base Law` | **`anyAGV v0.2.0`** |
+| Quỹ đạo (`*` = Chưa từng thấy) | `Kanayama` | `Backstepping` | `Adaptive SMC` | `NMPC (H=8)` | `Base Law` | **`anyAGV v0.3.0`** |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| `circle` | `0.318` (`0.49`) | `0.282` (`0.46`) | `0.113` (`0.42`) | `0.122` (`0.29`) | `0.189` (`0.41`) | **`0.044`** (**`0.14`**) |
-| `eight` | `0.132` (`0.35`) | `0.189` (`0.69`) | `0.110` (`0.40`) | `0.232` (`0.78`) | `0.193` (`0.79`) | **`0.026`** (**`0.09`**) |
-| `rose3`* | `0.145` (`0.36`) | `0.133` (`0.35`) | `0.064` (`0.23`) | `0.239` (`0.90`) | `0.103` (`0.32`) | **`0.022`** (**`0.09`**) |
-| `butterfly` | `0.113` (`0.31`) | `0.091` (`0.21`) | `0.092` (`0.33`) | `0.116` (`0.52`) | `0.069` (`0.19`) | **`0.021`** (**`0.08`**) |
-| `rounded_rect` | `0.118` (`0.28`) | `0.123` (`0.40`) | `0.127` (`0.35`) | `0.156` (`0.62`) | `0.090` (`0.22`) | **`0.026`** (**`0.09`**) |
-| `lissajous_2_3`* | `0.205` (`0.48`) | `0.183` (`0.44`) | `0.102` (`0.27`) | `0.173` (`0.74`) | `0.123` (`0.31`) | **`0.031`** (**`0.10`**) |
-| `spiral_smooth` | `0.109` (`0.26`) | `0.106` (`0.27`) | `0.054` (`0.17`) | `0.055` (`0.14`) | `0.091` (`0.23`) | **`0.024`** (**`0.09`**) |
-| `fourier_blob` | `0.278` (`0.51`) | `0.249` (`0.46`) | `0.124` (`0.45`) | `0.097` (`0.30`) | `0.128` (`0.33`) | **`0.029`** (**`0.10`**) |
-| `random_polygon` | `0.142` (`0.30`) | `0.139` (`0.31`) | `0.144` (`0.44`) | `0.123` (`0.52`) | `0.110` (`0.26`) | **`0.031`** (**`0.10`**) |
-| `clothoid_spiral` | `0.268` (`0.62`) | `0.253` (`0.58`) | `0.148` (`0.45`) | `0.152` (`0.43`) | `0.183` (`0.43`) | **`0.038`** (**`0.20`**) |
-| `chicane_slalom` | `0.140` (`0.27`) | `0.130` (`0.25`) | `0.084` (`0.38`) | `0.134` (`0.49`) | `0.089` (`0.19`) | **`0.021`** (**`0.08`**) |
-| `star_petal`* | `0.110` (`0.30`) | `0.092` (`0.25`) | `0.104` (`0.29`) | `0.147` (`0.56`) | `0.092` (`0.24`) | **`0.030`** (**`0.14`**) |
-| `open_point_to_point` | `0.230` (`0.57`) | `0.203` (`0.53`) | `0.126` (`0.32`) | `0.135` (`0.47`) | `0.177` (`0.47`) | **`0.073`** (**`0.26`**) |
-| **10 Quỹ đạo đã train (RMSE)** | `0.1995 L` | `0.1880 L` | `0.1155 L` | `0.1391 L` | `0.1399 L` | **`0.0365 L`** (`-73.9%`) |
-| **3 Quỹ đạo Zero-Shot (RMSE)** | `0.1585 L` | `0.1411 L` | `0.0918 L` | `0.1907 L` | `0.1066 L` | **`0.0281 L`** (`-73.6%`) |
-| **Tổng 13 Quỹ đạo (RMSE)** | `0.1908 L` | `0.1783 L` | `0.1105 L` | `0.1525 L` | `0.1330 L` | **`0.0347 L`** (`thấp hơn 3.2×–5.5×`) |
-| **Góc đầu / Tốc độ / OOB** | `0.133 / 0.968 / 0/52` | `0.109 / 0.982 / 0/52` | `0.148 / 1.177 / 0/52` | `0.166 / 0.897 / 0/52` | `0.114 / 0.987 / 0/52` | **`0.070 / 0.896 / 0/52`** |
-| **Độ trễ tính toán (1 nhân CPU)** | `0.0284 ms` | `0.0318 ms` | `0.0329 ms` | `2.4783 ms` | `0.0011 ms` | **`0.0517 ms`** *(ONNX, nhanh hơn NMPC `48×`)* |
+| `circle` | `0.318` (`0.49`) | `0.286` (`0.46`) | `0.103` (`0.32`) | `0.157` (`0.30`) | `0.111` (`0.27`) | **`0.019`** (**`0.08`**) |
+| `eight` | `0.126` (`0.35`) | `0.109` (`0.29`) | `0.091` (`0.26`) | `0.154` (`0.60`) | `0.096` (`0.25`) | **`0.018`** (**`0.06`**) |
+| `rose3`* | `0.144` (`0.36`) | `0.133` (`0.34`) | `0.065` (`0.25`) | `0.221` (`0.96`) | `0.070` (`0.24`) | **`0.016`** (**`0.07`**) |
+| `butterfly` | `0.109` (`0.29`) | `0.089` (`0.22`) | `0.084` (`0.27`) | `0.072` (`0.32`) | `0.056` (`0.17`) | **`0.016`** (**`0.05`**) |
+| `rounded_rect` | `0.116` (`0.31`) | `0.119` (`0.25`) | `0.172` (`0.78`) | `0.198` (`0.89`) | `0.094` (`0.40`) | **`0.024`** (**`0.15`**) |
+| `lissajous_2_3`* | `0.205` (`0.49`) | `0.180` (`0.45`) | `0.103` (`0.28`) | `0.099` (`0.25`) | `0.101` (`0.32`) | **`0.036`** (**`0.18`**) |
+| `spiral_smooth` | `0.111` (`0.27`) | `0.104` (`0.27`) | `0.058` (`0.20`) | `0.052` (`0.15`) | `0.069` (`0.28`) | **`0.013`** (**`0.04`**) |
+| `fourier_blob` | `0.276` (`0.51`) | `0.251` (`0.47`) | `0.116` (`0.36`) | `0.096` (`0.21`) | `0.055` (`0.16`) | **`0.024`** (**`0.08`**) |
+| `random_polygon` | `0.137` (`0.31`) | `0.129` (`0.28`) | `0.164` (`0.59`) | `0.132` (`0.58`) | `0.084` (`0.25`) | **`0.025`** (**`0.09`**) |
+| `clothoid_spiral` | `0.268` (`0.61`) | `0.249` (`0.59`) | `0.130` (`0.38`) | `0.150` (`0.38`) | `0.110` (`0.25`) | **`0.022`** (**`0.10`**) |
+| `chicane_slalom` | `0.142` (`0.28`) | `0.135` (`0.26`) | `0.086` (`0.38`) | `0.085` (`0.20`) | `0.074` (`0.24`) | **`0.015`** (**`0.05`**) |
+| `star_petal`* | `0.109` (`0.30`) | `0.093` (`0.26`) | `0.109` (`0.29`) | `0.138` (`0.55`) | `0.069` (`0.24`) | **`0.019`** (**`0.08`**) |
+| `open_point_to_point` | `0.226` (`0.57`) | `0.198` (`0.52`) | `0.134` (`0.33`) | `0.136` (`0.47`) | `0.124` (`0.34`) | **`0.103`** (**`0.36`**) |
+| **10 Quỹ đạo đã train (RMSE)** | `0.1982 L` | `0.1805 L` | `0.1190 L` | `0.1304 L` | `0.0902 L` | **`0.0376 L`** (`-58.3%` vs Base VisDOB) |
+| **3 Quỹ đạo Zero-Shot (RMSE)** | `0.1577 L` | `0.1399 L` | `0.0944 L` | `0.1608 L` | `0.0813 L` | **`0.0254 L`** (`-68.8%` vs Base VisDOB) |
+| **Tổng 13 Quỹ đạo (RMSE)** | `0.1896 L` | `0.1720 L` | `0.1138 L` | `0.1380 L` | `0.0883 L` | **`0.0352 L`** (`thấp hơn 3.2×–5.4×`) |
+| **Góc đầu / Tốc độ / OOB** | `0.130 / 0.971 / 0/52` | `0.100 / 0.983 / 0/52` | `0.146 / 1.184 / 0/52` | `0.130 / 0.898 / 0/52` | `0.116 / 0.985 / 0/52` | **`0.063 / 0.815 / 0/52`** |
+| **Độ trễ tính toán (1 nhân CPU)** | `0.0301 ms` | `0.0334 ms` | `0.0333 ms` | `2.4058 ms` | `0.0011 ms` | **`0.0561 ms`** *(ONNX thuần; `0.1264 ms` e2e)* |
+
+> **Kiểm chứng kép 2 bộ seed (`0/104 OOB`):** Trên tập seed độc lập `base_seed=2026` (52 kịch bản Stress), `anyAGV v0.3.0` đạt **`0.0211 L` tổng 13 quỹ đạo**, **`0.0198 L` Unseen Zero-Shot**, **`0.056 rad` góc đầu**, và **`0.0153–0.0160 L`** trên Stage-1 Nominal. Trên `seed=3000`, `12/13` quỹ đạo liên tục đạt **`0.0129–0.0363 L`** (**`4.0×–5.8×`** tốt hơn bộ điều khiển kinh điển mạnh nhất), chỉ có 1 tập `17 cm open_point_to_point` đậu tĩnh trên dốc xuôi `3.3°` kéo trung bình cột `open_point_to_point`.
 
 ### 2. Nghiên cứu Triệt tiêu (Ablation Study — Buckingham-$\Pi$ + RMA & 4 Tầng Enhancer)
 
 ![Biểu đồ Ablation Khoa học](assets/ablation_study_summary.png)
 
-#### A. Ablation Gap-1 (Train thật từ đầu trên cùng curriculum `13` Quỹ đạo × `4` Cỡ xe)
+#### A. Ablation Gap-1 (Train thật từ đầu trên cùng curriculum `13` Quỹ đạo × `4` Cỡ xe, `base_seed=3000`)
 Tái lập bằng `scripts/train_ablation_baselines.py`:
 
 | Biến thể | Tổng 13 `cte/L` | Seen 10 | Unseen 3 | `17 cm` | `40 cm` | `70 cm` | **`1.0 m` [0-shot]** | Góc đầu | `OOB` |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Base Law** (Tắt RL) | `0.1330` | `0.1399` | `0.1066` | `0.1326` | `0.1067` | `0.1682` | `0.1159` | `0.114` | `0/52` |
-| **No-RMA (Thuần Buckingham-$\Pi$)** *(tắt 72D history)* | `0.0576` | `0.0627` | `0.0354` | `0.0984` | `0.0435` | `0.0297` | `0.0285` | `0.149` | `0/52` |
-| **No-Buckingham (RMA tọa độ thô)** *(m, m/s, rad/s)* | `0.0481` | `0.0480` | `0.0486` | `0.0681` | `0.0444` | `0.0282` | `0.0435` | `0.115` | `1/52` |
-| **`anyAGV v0.2.0` Full** (`Buck-Pi + RMA 1D-CNN`) | **`0.0347`** | **`0.0365`** | **`0.0281`** | **`0.0457`** | **`0.0278`** | `0.0386` | **`0.0218`** (`21.8 mm`) | **`0.070`** | **`0/52`** |
+| **Base Law** (`v0.3.0` VisDOB + IntCTE) | `0.0883` | `0.0902` | `0.0813` | `0.1061` | `0.0786` | `0.0839` | `0.0817` | `0.116` | `0/52` |
+| **No-RMA (Thuần Buckingham-$\Pi$)** *(tắt 72D history)* | `0.0426` | `0.0434` | `0.0402` | **`0.0518`** | `0.0487` | `0.0381` | `0.0277` | `0.090` | `0/52` |
+| **No-Buckingham (RMA tọa độ thô)** *(m, m/s, rad/s)* | `0.0526` | `0.0537` | `0.0490` | `0.0792` | `0.0422` | `0.0309` | `0.0455` | `0.100` | `0/52` |
+| **`anyAGV v0.3.0` Full** (`Buck-Pi + RMA 1D-CNN`) | **`0.0352`** | **`0.0376`** | **`0.0254`** | `0.0574` | **`0.0311`** | **`0.0201`** | **`0.0170`** (`17.0 mm`) | **`0.063`** | **`0/52`** |
 
-- **Kết luận khoa học:** Thuần Buckingham-$\Pi$ (`No-RMA`) bị hụt mạnh khi nhiễu trượt/tải/blackout phá vỡ tương đồng thứ nguyên (`17 cm` vọt `0.0984 L`, `Head = 0.149`). Ngược lại, thuần RMA tọa độ thô (`No-Buckingham`) mất khả năng ngoại suy xuyên cỡ & quỹ đạo mới (`1.0 m` sai số tăng gấp đôi lên `0.0435 L`, Unseen `0.0486 L` và dính `1/52 OOB`). Kết hợp cả hai đạt **`0.0218 L` (`21.8 mm`)** zero-shot trên AGV `160 kg` với **`0/52 OOB`**.
+- **Kết luận khoa học:** Kết hợp Buckingham-$\Pi$ với 1D-CNN RMA đạt **`0.0170 L` (`17.0 mm`)** zero-shot trên AGV `1.0 m` (`160 kg`, tốt hơn **2.7×** so với `No-Buckingham` `0.0455 L` và **1.6×** so với `No-RMA` `0.0277 L`) và kéo sai số 3 quỹ đạo mới chưa thấy về **`0.0254 L`** (`seed=3000`) / **`0.0198 L`** (`seed=2026`).
 
-#### B. Ablation 4 Tầng Parallel Enhancer (trên nền `anyAGV v0.2.0`, 15 s Stress)
+#### B. Ablation 4 Tầng Parallel Enhancer (trên nền `anyAGV v0.3.0`, 15 s Stress)
 
 | Biến thể (`OOB = 0/52` toàn bộ) | Tổng 13 `cte/L` | Seen 10 `cte/L` | Unseen 3 Zero-Shot `cte/L` | Góc đầu (`head`) |
 | :--- | :---: | :---: | :---: | :---: |
-| `v0.2.0` Base + ONNX | `0.0347` | `0.0365` | `0.0281` | `0.070` |
-| `+SpatialILC` *(học lặp quỹ đạo kín)* | `0.0351` | `0.0370` | `0.0283` | `0.072` |
-| `+GainCal` *(hiệu chỉnh độ lợi lái)* | `0.0370` | `0.0396` | **`0.0269`** | `0.071` |
-| `+AdaptiveEMA` *(lọc thích nghi độ cong)* | **`0.0346`** | **`0.0364`** | `0.0279` | **`0.070`** |
-| `+AntiStiction` *(chống khựng bánh trong)* | `0.0350` | `0.0369` | `0.0281` | `0.073` |
-| `Full +4L Enhancer` | `0.0434` | `0.0472` | `0.0272` | `0.082` |
+| `v0.3.0` Base + ONNX | **`0.0352`** | `0.0376` | **`0.0254`** | `0.063` |
+| `+SpatialILC` *(học lặp quỹ đạo kín)* | **`0.0352`** | `0.0376` | **`0.0254`** | `0.063` |
+| `+GainCal` *(hiệu chỉnh độ lợi lái)* | `0.0365` | `0.0390` | `0.0263` | `0.063` |
+| `+AdaptiveEMA` *(lọc thích nghi độ cong)* | `0.0359` | `0.0380` | `0.0279` | **`0.061`** |
+| `+AntiStiction` *(chống khựng bánh trong)* | `0.0354` | `0.0379` | `0.0255` | `0.063` |
+| `Full +4L Enhancer` | `0.0356` | **`0.0373`** | `0.0288` | `0.064` |
 
-### 3. Đồ thị Quỹ đạo, `x(t)/y(t)` & CTE theo Thời gian (Chuẩn MATLAB / Simulink)
+### 3. Đồ thị Quỹ đạo, `x(t)/y(t)` & CTE theo Thời gian (Chuẩn MATLAB / Simulink, `220 dpi`)
 
 ![Tổng hợp quỹ đạo đa dạng & chưa từng thấy](assets/stage2_v2_unseen_diverse_summary.png)
 ![Tổng hợp hình số 8 Stage 2](assets/stage2_4size_eight_summary.png)
@@ -111,8 +114,8 @@ Tái lập bằng `scripts/train_ablation_baselines.py`:
 
 - **Giao diện:** `raw_obs` (`116D` float32, đã gộp `VecNormalize` + `1D-CNN` + `Actor` + kẹp `[-1, 1]`) → `residual_action` (`2D` float32)
 - **Dung lượng:** `339.1 KB` (chi tiết tại [`models/README_MODELS.md`](models/README_MODELS.md))
-- **Độ lệch `max |SB3 - ORT|`:** **`5.36e-07`** (`< 1e-5`)
-- **Độ trễ CPU đơn luồng:** **`0.0517 ms/step`** (**`19.34 kHz`**, nhanh hơn `NMPC H=8` **48 lần**)
+- **Độ lệch `max |SB3 - ORT|`:** **`7.75e-07`** (`< 1e-5`)
+- **Độ trễ CPU đơn luồng:** **`0.0561 ms/step`** ONNX thuần (**`17.83 kHz`**, nhanh hơn `NMPC H=8` **43 lần**; `0.1264 ms/step` toàn vòng Python)
 
 ---
 
@@ -157,19 +160,23 @@ pytest tests/ -v
 # 2. Đánh giá 13 họ quỹ đạo (10 seen + 3 unseen zero-shot) trên 4 cỡ xe
 python -m anyagv.training.eval_stage1 --stage stage2_payload_slip_stress --all-trajs --baseline --out outputs/baseline_13trajs.json
 
-# 3. Tái lập toàn bộ Benchmark kinh điển (Kanayama/BS/SMC/NMPC) + Ablation Gap-1 + biểu đồ MATLAB
+# 3. Tái lập toàn bộ Benchmark kinh điển (Kanayama/BS/SMC/NMPC) + Ablation Gap-1
 python scripts/train_ablation_baselines.py --mode both --stage1-steps 400000 --stage2-steps 800000
 python scripts/eval_benchmarks_and_ablation.py --onnx models/anyagv_stage2_3m.onnx
 
-# 4. Xuất video MP4, GIF & ảnh 4×4 chuẩn MATLAB/Simulink (tùy chọn: pip install opencv-python pillow)
+# 4. Xuất toàn bộ đồ thị 220 dpi chuẩn IEEE/MATLAB (poster 4x4, Pareto, Ablation, Heatmap)
+python scripts/plot_publication_figures.py --onnx models/anyagv_stage2_3m.onnx
+
+# 5. Xuất video MP4 & GIF chuẩn MATLAB/Simulink (tùy chọn: pip install opencv-python pillow)
 python scripts/render_stage2_videos.py --onnx models/anyagv_stage2_3m.onnx
 ```
 
 ---
 
-## Lộ trình `v0.3.0`
+## Lộ trình `v0.4.0`
 
-- **Stage 3 (`stage3_mm2m_refinement`):** Đưa toàn bộ `1.0 m` vào tập train, nâng dốc lên `6°`, trượt ngang `22%` và tinh chỉnh cập bến trên dốc đứng.
+- **Train mới Stage-1 → Stage-2 trên lõi `v0.3.0` VisDOB:** Huấn luyện lại từ đầu trên lõi Visual-Inertial DOB + đồng bộ `prev_cmd` để đưa tốc độ bám về `≥ 0.90 × v_gov` mà vẫn giữ `< 0.020 L` CTE.
+- **Stage 3 (`stage3_mm2m_refinement`):** Đưa toàn bộ `1.0 m` vào tập train, nâng dốc lên `6°`, trượt ngang `22%` và tối ưu giữ dốc khi cập bến.
 - **Tích hợp phần cứng (Nhóm B):** Mở rộng `AegisSafetyShield` cho vật cản động / vùng cấm, Watchdog + fallback khi quá hạn suy luận ONNX, và cầu nối ROS 2 / Serial / UDP.
 
 ---

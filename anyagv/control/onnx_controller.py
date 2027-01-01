@@ -49,6 +49,7 @@ class AnyAGVOnnxController:
         )
         self._dr_pose: Optional[Tuple[float, float, float]] = None
         self._history: Deque[np.ndarray] = deque(maxlen=HISTORY_STEPS)
+        self._history_warm = False
         self._time_since_cam = 0.0
         self.reset()
 
@@ -58,6 +59,7 @@ class AnyAGVOnnxController:
             self.enhancer.reset()
         self._dr_pose = None
         self._time_since_cam = 0.0
+        self._history_warm = False
         self._history.clear()
         for _ in range(HISTORY_STEPS):
             self._history.append(np.zeros(HISTORY_FEAT_DIM, dtype=np.float32))
@@ -94,11 +96,23 @@ class AnyAGVOnnxController:
         s_star, t_star, _, _, thr, _, _, _ = self.core.project_spatial_tracked(
             traj, x_u, y_u, t_ref, cam_stale=cam_stale, v_est=v_eff, consume_resync=True
         )
-        int_ey, _, _ = self.core.update_telemetry_state(x_u, y_u, th_u, w_eff, traj, t_ref, dt=dt, s_star=s_star)
+        int_ey, _, _ = self.core.update_telemetry_state(
+            x_u, y_u, th_u, w_eff, traj, t_ref, dt=dt, s_star=s_star, cam_stale=cam_stale
+        )
         v_base, w_base, k_max, ey_body = self.core.compute_base_command(
             x_u, y_u, th_u, v_eff, w_eff, traj, t_ref, s_star=s_star
         )
         wprof = self.core.compute_wheel_velocity_profile(traj, t_ref, s_star, dt=dt)
+
+        if not self._history_warm:
+            v_n = _clamp(v_eff / max(self.spec.char_speed_ms, 1e-6), -1.5, 1.5)
+            w_n = _clamp(w_eff / max(self.spec.char_omega_rads, 1e-6), -1.5, 1.5)
+            init_h = np.array([v_n, w_n, v_n, w_n, 0.0, 0.0], dtype=np.float32)
+            self._history.clear()
+            for _ in range(HISTORY_STEPS):
+                self._history.append(init_h.copy())
+            self.core.prev_cmd = (float(v_eff), float(w_eff))
+            self._history_warm = True
 
         if self.sess is not None:
             cur_40 = build_current_actor_obs(

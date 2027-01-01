@@ -55,15 +55,19 @@ class PhysicsBaseCore:
 
         # Dimensionless time constants & gains scaled strictly by (L, V, T_c, Omega)
         self.delay_comp_s = 0.1316 * T_c
-        self.dob_tau_s = 1.023 * T_c
-        self.dob_plant_tau_s = 0.468 * T_c
-        self.dob_gain = 0.70
-        self.dob_max_dist = 0.148 * Omega
-        self.dob_spike_dw_limit = 0.393 * Omega
+        self.dob_tau_s = 0.45 * T_c
+        self.dob_plant_tau_s = 0.38 * T_c
+        self.dob_cam_tau_s = 0.18 * T_c
+        self.dob_gain = 0.85
+        self.dob_vis_blend = 0.72
+        self.dob_max_dist = 0.28 * Omega
+        self.dob_spike_dw_limit = 0.45 * Omega
 
         self.int_cte_active_m = 0.117 * L
         self.int_cte_reset_m = 0.234 * L
         self.int_cte_clamp_ms = 0.684 * L * T_c  # Normalized by L * T_c -> obs in [-1, 1]
+        self.ki_ey = 0.14 * Omega / max(self.int_cte_clamp_ms, 1e-6)
+        self.int_w_cap = 0.12 * Omega
 
         # Buckingham-Pi Backstepping gains (exact parity with kx=2.2, ky=24.0, kpsi=2.8 on mini_robot_17cm)
         self.kx = 0.7524 / max(T_c, 1e-4)
@@ -86,6 +90,8 @@ class PhysicsBaseCore:
         self.w_nom_filt = 0.0
         self.prev_cmd: Tuple[float, float] = (0.0, 0.0)
         self.prev_w_obs: Optional[float] = None
+        self.prev_theta_dob: Optional[float] = None
+        self.w_cam_filt: float = 0.0
         self.w_cmd_delay_q: Deque[float] = collections.deque(maxlen=3)
         self.prev_phi_rad: Optional[float] = None
         self.spike_streak = 0
@@ -113,6 +119,8 @@ class PhysicsBaseCore:
         self.w_nom_filt = 0.0
         self.prev_cmd = (0.0, 0.0)
         self.prev_w_obs = None
+        self.prev_theta_dob = None
+        self.w_cam_filt = 0.0
         self.w_cmd_delay_q.clear()
         self.prev_phi_rad = None
         self.spike_streak = 0
@@ -181,8 +189,9 @@ class PhysicsBaseCore:
         dt: Optional[float] = None,
         spike_active: bool = False,
         s_star: Optional[float] = None,
+        cam_stale: bool = False,
     ) -> Tuple[float, float, float]:
-        """Update conditional anti-windup integral CTE and Delay-Matched DOB."""
+        """Update conditional anti-windup integral CTE and Visual-Inertial Delay-Matched DOB."""
         dt_use = self.dt_outer if dt is None else float(dt)
         if s_star is not None:
             xr, yr, thr, _, _, _, t_ref = traj.query_at_s(s_star)
@@ -202,24 +211,43 @@ class PhysicsBaseCore:
                 self.int_cte_clamp_ms,
             )
 
-        if len(self.w_cmd_delay_q) >= 2:
-            w_delayed = 0.9 * self.w_cmd_delay_q[-2] + 0.1 * self.w_cmd_delay_q[-1]
-        elif len(self.w_cmd_delay_q) == 1:
-            w_delayed = 0.9 * self.w_cmd_delay_q[-1]
-        else:
-            w_delayed = 0.0
+        # Visual-Inertial yaw-rate estimation from consecutive clean camera headings (detects encoder-blind tire slip)
+        w_obs_f = float(w_obs)
+        th_f = float(theta_obs)
+        w_meas_dob = w_obs_f
+        vis_spike = False
+        if not cam_stale and self.prev_theta_dob is not None and dt_use > 1e-6:
+            w_cam_raw = wrap_angle(th_f - self.prev_theta_dob) / dt_use
+            if abs(w_cam_raw) < 1.8 * self.spec.char_omega_rads:
+                gamma_cam = dt_use / (self.dob_cam_tau_s + dt_use)
+                self.w_cam_filt += gamma_cam * (w_cam_raw - self.w_cam_filt)
+                w_meas_dob = (1.0 - self.dob_vis_blend) * w_obs_f + self.dob_vis_blend * self.w_cam_filt
+            else:
+                vis_spike = True
+        elif not cam_stale:
+            self.w_cam_filt = w_obs_f
+        if not cam_stale:
+            self.prev_theta_dob = th_f
 
+        # Prevent fake startup disturbance spike before command delay queue is populated
+        if len(self.w_cmd_delay_q) < 2:
+            self.w_nom_filt = w_meas_dob
+            self.prev_w_obs = w_obs_f
+            self.last_dob_frozen = True
+            kappa_max = self.multi_horizon_curvature(traj, t_ref, dt=dt_use)
+            return self.integral_ey_m, kappa_max, self.d_hat_w
+
+        w_delayed = 0.9 * self.w_cmd_delay_q[-2] + 0.1 * self.w_cmd_delay_q[-1]
         gamma_lag = dt_use / (self.dob_plant_tau_s + dt_use)
         self.w_nom_filt += gamma_lag * (w_delayed - self.w_nom_filt)
 
-        w_obs_f = float(w_obs)
         dw_meas = 0.0 if self.prev_w_obs is None else abs(w_obs_f - self.prev_w_obs)
         self.prev_w_obs = w_obs_f
-        dob_frozen = bool(spike_active or (dw_meas > self.dob_spike_dw_limit))
+        dob_frozen = bool(spike_active or vis_spike or cam_stale or (dw_meas > self.dob_spike_dw_limit))
         self.last_dob_frozen = dob_frozen
 
         if not dob_frozen:
-            d_raw = self.dob_gain * (w_obs_f - self.w_nom_filt)
+            d_raw = self.dob_gain * (w_meas_dob - self.w_nom_filt)
             gamma_dob = dt_use / (self.dob_tau_s + dt_use)
             self.d_hat_w = _clamp(
                 self.d_hat_w + gamma_dob * (d_raw - self.d_hat_w),
@@ -404,15 +432,20 @@ class PhysicsBaseCore:
             dist_goal = traj.distance_to_goal(x_obs, y_obs)
             s_rem = max(0.0, traj.total_length - s_use)
             self.last_dist_to_goal_rel_l = _clamp(dist_goal / (4.0 * L), 0.0, 1.0)
-            dock_fade = _smoothstep((dist_goal - 0.04 * L) / (0.36 * L))
+            dist_fade = _smoothstep((dist_goal - 0.025 * L) / (0.20 * L))
+            # Use min(dist_goal, s_rem) for RL residual fade so residual can never drive forward past the endpoint
+            dock_fade = _smoothstep((min(dist_goal, s_rem) - 0.025 * L) / (0.20 * L))
+            min_wall_cl = spec.workspace_half_m - max(abs(x_obs), abs(y_obs))
+            safe_to_latch = min_wall_cl > 1.15 * self.cbf.margin_m
             # Hysteresis latch to eliminate deadzone limit-cycle hunting around station goal
-            if s_rem < 0.30 * L and dist_goal < 0.06 * L and abs(epsi) < 0.08:
+            if safe_to_latch and s_rem < 0.28 * L and dist_goal < 0.065 * L and abs(epsi) < 0.12:
                 self.dock_latched = True
-            elif dist_goal > 0.12 * L or abs(epsi) > 0.18:
+            elif (not safe_to_latch) or dist_goal > 0.12 * L or abs(epsi) > 0.22:
                 self.dock_latched = False
         else:
             s_rem = traj.total_length
             self.last_dist_to_goal_rel_l = 1.0
+            dist_fade = 1.0
             dock_fade = 1.0
             self.dock_latched = False
 
@@ -429,17 +462,28 @@ class PhysicsBaseCore:
         # Forward velocity fades smoothly to 0 during pure in-place pivot (|epsi| >= 65 deg)
         v_bs_raw = (vr_mod * max(0.0, math.cos(epsi)) + self.kx * ex) * pivot_fade
         if not traj.closed and s_rem < 0.70 * L:
-            # Fine terminal positioning pull toward station goal (overcomes motor deadzone cleanly without overshoot)
+            # Fine terminal positioning pull toward station goal (overcomes motor deadzone & downhill slopes cleanly)
             xg, yg, _ = traj.goal_pose()
             ex_goal = cos_p * (xg - x_p) + sin_p * (yg - y_p)
-            v_pull = _clamp(0.85 * self.kx * ex_goal, -0.22 * V * dock_fade, 0.30 * V * dock_fade) * pivot_fade
+            v_pull = _clamp(1.25 * self.kx * ex_goal, -0.25 * V * dist_fade, 0.35 * V * dock_fade) * pivot_fade
+            if ex_goal > 0.035 * L:
+                # Ensure minimum creep exceeds static deadzone (~0.10 V) so AGV never stalls short of station
+                v_pull = max(v_pull, 0.125 * V * dock_fade * pivot_fade)
+            elif ex_goal < -0.030 * L:
+                # Active reverse hill-hold when gravity rolls AGV past the station endpoint (covers 17cm 4-deg ramps)
+                v_pull = min(v_pull, -0.18 * V * dist_fade * pivot_fade)
             if ex_goal > 0.0:
                 v_bs_raw = max(v_bs_raw, v_pull)
-            v_bs_raw = _clamp(v_bs_raw, -0.25 * V * dock_fade, max(vr_mod, 0.30 * V * dock_fade))
+            else:
+                v_bs_raw = min(v_bs_raw, v_pull)
+            # Never drive forward past the terminal station once longitudinally at/beyond the endpoint
+            if s_rem < 0.08 * L and ex_goal <= 0.015 * L:
+                v_bs_raw = min(v_bs_raw, 0.0)
+            v_bs_raw = _clamp(v_bs_raw, -0.25 * V * dist_fade, max(vr_mod, 0.35 * V * dock_fade))
         v_bs = _clamp(v_bs_raw, spec.v_min_ms, spec.v_max_ms)
 
         # Scale down v_eff smoothly when docking so lateral steering doesn't hunt at zero speed
-        v_eff_floor = (0.24 * V) * dock_fade * pivot_fade
+        v_eff_floor = (0.24 * V) * dist_fade * pivot_fade
         v_eff = max(v_eff_floor, vr_mod * pivot_fade)
 
         # Scale-invariant curvature-derivative feedforward (dk/ds)
@@ -451,13 +495,14 @@ class PhysicsBaseCore:
         w_ff_jerk = _clamp(self.jerk_ff_coeff * v_gov * dk_ds, -self.jerk_ff_cap, self.jerk_ff_cap) * self.last_res_fade
 
         sinc_e = 1.0 if abs_epsi < 1e-4 else (math.sin(epsi) / epsi)
+        w_int = _clamp(self.ki_ey * self.integral_ey_m, -self.int_w_cap, self.int_w_cap) * self.last_res_fade
         if pivot_fade < 0.99:
             # Smooth proportional-sin pivot torque when turning in place (handles > 90 deg cleanly)
             w_pivot = _clamp(self.kpsi * 1.15 * epsi, -spec.char_omega_rads, spec.char_omega_rads)
-            w_track = w_ff_gov + v_eff * self.ky * ey * sinc_e + self.kpsi * math.sin(epsi) - self.d_hat_w + w_ff_jerk
+            w_track = w_ff_gov + v_eff * self.ky * ey * sinc_e + self.kpsi * math.sin(epsi) - self.d_hat_w + w_ff_jerk + w_int
             w_bs = pivot_fade * w_track + (1.0 - pivot_fade) * w_pivot
         else:
-            w_bs = w_ff_gov + v_eff * self.ky * ey * sinc_e + self.kpsi * math.sin(epsi) - self.d_hat_w + w_ff_jerk
+            w_bs = w_ff_gov + v_eff * self.ky * ey * sinc_e + self.kpsi * math.sin(epsi) - self.d_hat_w + w_ff_jerk + w_int
 
         v_out = _clamp(v_bs, spec.v_min_ms, spec.v_max_ms)
         w_lim = spec.dynamic_w_max(v_out)
@@ -469,8 +514,8 @@ class PhysicsBaseCore:
         L = self.spec.char_length_m
         k_dim = abs(float(kappa_max)) * L
         e_dim = abs(float(ey_m)) / L
-        blend_k = _smoothstep((k_dim - 0.20) / 0.60)
-        blend_e = _smoothstep((e_dim - 0.05) / 0.15)
+        blend_k = _smoothstep((k_dim - 0.12) / 0.45)
+        blend_e = _smoothstep((e_dim - 0.025) / 0.10)
         b = max(blend_k, blend_e)
         alpha_v = self.res_alpha_v_straight + (self.res_alpha_v_corner - self.res_alpha_v_straight) * b
         alpha_w = self.res_alpha_w_straight + (self.res_alpha_w_corner - self.res_alpha_w_straight) * b

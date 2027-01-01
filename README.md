@@ -1,4 +1,4 @@
-# anyAGV (`v0.2.0`)
+# anyAGV (`v0.3.0`)
 
 [![CI](https://github.com/justluan1/anyAGV/actions/workflows/ci.yml/badge.svg)](https://github.com/justluan1/anyAGV/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
@@ -6,22 +6,22 @@
 > Language: **English** | [Tiếng Việt](README_VI.md)
 
 **Scale-Invariant Physics-Informed Residual RL & Aegis Safety-Shielded Control for Any Differential-Drive AGV.**  
-Generalized multi-scale successor to [mobile_robot_tracking_rl](https://github.com/justluan1/mobile_robot_tracking_rl) (`v3.0`), replacing fixed single-robot parameters with a **Buckingham-$\Pi$ dimensionless control & RL architecture** so a **single `339 KB` ONNX policy** runs plug-and-play from **`17 cm` (`1 kg`) mini-robots up to `1.0 m` (`160 kg`) industrial AGVs** (zero-shot scale extrapolation) across **13 trajectory families (including 3 completely unseen zero-shot shapes)** under floor slip, sudden mid-run payload jumps, `4°` slopes, and `150–300 ms` sensor blackouts—with **`0/52 OOB`**.
+Generalized multi-scale successor to [mobile_robot_tracking_rl](https://github.com/justluan1/mobile_robot_tracking_rl) (`v3.0`), replacing fixed single-robot parameters with a **Buckingham-$\Pi$ dimensionless control & RL architecture** so a **single `339 KB` ONNX policy** runs plug-and-play from **`17 cm` (`1 kg`) mini-robots up to `1.0 m` (`160 kg`) industrial AGVs** (zero-shot scale extrapolation) across **13 trajectory families (including 3 completely unseen zero-shot shapes)** under floor slip, sudden mid-run payload jumps, `4°` slopes, and `150–300 ms` sensor blackouts—with **`0/104 OOB`** across two independent stress-seed suites (`base_seed=2026` & `3000`).
 
 ![anyAGV Stage-2 4-Size Demo](assets/anyagv_stage2_demo.gif)
 
 ---
 
-## What Is New in `v0.2.0` (Spatial-Anchored Multi-Trajectory Core + Detailed Benchmarks)
+## What Is New in `v0.3.0` (Visual-Inertial Slip DOB, Multi-Scale Slip Reward & Publication Figures)
 
-1. **Spatial Arc-Length Anchoring & Governed Feedforward ([physics_base.py](anyagv/control/physics_base.py), [trajectories.py](anyagv/trajectories.py)):**
-   - Replaced open-loop `t_ref` lookups with direct spatial arc-length anchoring `s_star` (`query_at_s`) and fixed closed-loop seam wrapping (`i0 = N-1 → 0`), eliminating up to `1.56 L` phase drift under uphill slopes, slip patches, and payload jumps (`fourier_blob` error cut **7.1×**: `0.2022 L → 0.0286 L`).
-   - Scaled angular feedforward by governed velocity (`w_ff = vr_mod * kap_target`) and added symmetric speed-matching (`|v - v_gov|/v_gov`), boosting tracking speed from `~0.73` → **`0.90–0.96 × v_gov`** while cutting action saturation **~6×** (`20–55% → 5.2%`).
-2. **Diverse 10-Family Training + 3 Held-Out Unseen Zero-Shot Trajectories ([universal_env.py](anyagv/envs/universal_env.py)):**
-   - Expanded training to `10` analytical & procedural trajectory families (`rel_scale ∈ [0.40, 0.64]`, `rel_speed ∈ [0.42, 0.80]`), holding out **`rose3`**, **`lissajous_2_3`**, and **`star_petal`** strictly for zero-shot evaluation (`0.0281 L` RMSE—matching seen trajectories!).
-3. **Full Classical Benchmark & Real Trained Scientific Ablation Suite ([classical_baselines.py](anyagv/control/classical_baselines.py), [eval_benchmarks_and_ablation.py](scripts/eval_benchmarks_and_ablation.py)):**
-   - Head-to-head comparison against scale-invariant **`Kanayama`**, **`Backstepping`**, **`Adaptive SMC`**, **`NMPC (H=8)`**, and **`Base Law`** across all `13 × 4 = 52` Stage-2 Stress episodes.
-   - Real trained **Gap-1 Ablation** (*Pure Buckingham-$\Pi$ w/o RMA* vs *Raw-Units RMA w/o Buckingham-$\Pi$* vs *`anyAGV Full`*) + modular **4-Layer Parallel Enhancer Ablation**.
+1. **Visual-Inertial Slip DOB & Bounded Integral CTE ([physics_base.py](anyagv/control/physics_base.py)):**
+   - Fused spike-rejected visual angular velocity `d(θ_obs)/dt` into the Buckingham-$\Pi$ delay-matched DOB (100% zero privileged data), exposing encoder-blind tire slip understeer and cutting pure **Base Law** error by **`-33.6%`** (`0.1330 L → 0.0883 L`, beating `Adaptive SMC` `0.1138 L` before RL even engages).
+   - Added bounded conditional anti-windup integral CTE (`ki_ey`) and decoupled terminal reverse hill-hold (`dist_fade`) from RL residual fade (`min(dist_goal, s_rem)`).
+2. **Ground-Frame Slip-Aware Reward & Startup Consistency ([universal_env.py](anyagv/envs/universal_env.py), [onnx_controller.py](anyagv/control/onnx_controller.py)):**
+   - Replaced kinematic wheel-speed matching `(v_l, v_r)` (which penalized RL for compensating lateral tire slip) with ground-frame `(v_long, w_true)` matching, multi-scale precision MM2M kernels (`σ = 0.020 / 0.065 L`), and dual-scale heading alignment (`σ_θ = 0.085 rad`).
+   - Fixed `t=0` startup transients: warm-initialized history buffer, synced `core.prev_cmd = (v0, w0)`, and held `w_nom_filt` during the first 2 ticks (`len(w_cmd_delay_q) < 2`), driving **`0/104 OOB`** across both independent seed suites (`seed=2026`: **`0.0211 L`**, Unseen **`0.0198 L`**, `Head 0.056 rad`; `seed=3000`: **`0.0352 L`**, Unseen **`0.0254 L`**, `1.0 m [0-shot] 0.0170 L`).
+3. **Publication-Grade MATLAB / Simulink / IEEE Visual Suite ([plot_publication_figures.py](scripts/plot_publication_figures.py)):**
+   - Redesigned all 220-dpi figures with auto-zoomed tight 2D paths, faint remaining-loop context, active black dashed `Ref` strictly on top (`zorder=6`), unified horizontal legends, merged event shading, and a new **13-trajectory × 6-controller heatmap**.
 
 ---
 
@@ -49,59 +49,62 @@ Reproducible via `python scripts/eval_benchmarks_and_ablation.py`. Every control
 
 > **Double Zero-Shot Evaluation:** Training uses `L ∈ [0.14, 0.85] m` on `10` trajectory families. Both the **`1.0 m` (`160 kg`) industrial AGV** and the **`3` trajectories marked `*` (`rose3`, `lissajous_2_3`, `star_petal`)** are strictly **unseen zero-shot** tests.
 
-### 1. Classical Controllers vs `anyAGV v0.2.0` (RMSE / Max in multiples of `L`)
+### 1. Classical Controllers vs `anyAGV v0.3.0` (RMSE / Max in multiples of `L`, `base_seed=3000`)
 
-![Classical Controllers vs anyAGV v0.2.0](assets/benchmark_classical_vs_anyagv.png)
+![Classical Controllers vs anyAGV v0.3.0](assets/benchmark_classical_vs_anyagv.png)
+![Per-Trajectory Heatmap Matrix](assets/benchmark_per_trajectory_heatmap.png)
 
-| Trajectory (`*` = Unseen Zero-Shot) | `Kanayama` | `Backstepping` | `Adaptive SMC` | `NMPC (H=8)` | `Base Law` | **`anyAGV v0.2.0`** |
+| Trajectory (`*` = Unseen Zero-Shot) | `Kanayama` | `Backstepping` | `Adaptive SMC` | `NMPC (H=8)` | `Base Law` | **`anyAGV v0.3.0`** |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| `circle` | `0.318` (`0.49`) | `0.282` (`0.46`) | `0.113` (`0.42`) | `0.122` (`0.29`) | `0.189` (`0.41`) | **`0.044`** (**`0.14`**) |
-| `eight` | `0.132` (`0.35`) | `0.189` (`0.69`) | `0.110` (`0.40`) | `0.232` (`0.78`) | `0.193` (`0.79`) | **`0.026`** (**`0.09`**) |
-| `rose3`* | `0.145` (`0.36`) | `0.133` (`0.35`) | `0.064` (`0.23`) | `0.239` (`0.90`) | `0.103` (`0.32`) | **`0.022`** (**`0.09`**) |
-| `butterfly` | `0.113` (`0.31`) | `0.091` (`0.21`) | `0.092` (`0.33`) | `0.116` (`0.52`) | `0.069` (`0.19`) | **`0.021`** (**`0.08`**) |
-| `rounded_rect` | `0.118` (`0.28`) | `0.123` (`0.40`) | `0.127` (`0.35`) | `0.156` (`0.62`) | `0.090` (`0.22`) | **`0.026`** (**`0.09`**) |
-| `lissajous_2_3`* | `0.205` (`0.48`) | `0.183` (`0.44`) | `0.102` (`0.27`) | `0.173` (`0.74`) | `0.123` (`0.31`) | **`0.031`** (**`0.10`**) |
-| `spiral_smooth` | `0.109` (`0.26`) | `0.106` (`0.27`) | `0.054` (`0.17`) | `0.055` (`0.14`) | `0.091` (`0.23`) | **`0.024`** (**`0.09`**) |
-| `fourier_blob` | `0.278` (`0.51`) | `0.249` (`0.46`) | `0.124` (`0.45`) | `0.097` (`0.30`) | `0.128` (`0.33`) | **`0.029`** (**`0.10`**) |
-| `random_polygon` | `0.142` (`0.30`) | `0.139` (`0.31`) | `0.144` (`0.44`) | `0.123` (`0.52`) | `0.110` (`0.26`) | **`0.031`** (**`0.10`**) |
-| `clothoid_spiral` | `0.268` (`0.62`) | `0.253` (`0.58`) | `0.148` (`0.45`) | `0.152` (`0.43`) | `0.183` (`0.43`) | **`0.038`** (**`0.20`**) |
-| `chicane_slalom` | `0.140` (`0.27`) | `0.130` (`0.25`) | `0.084` (`0.38`) | `0.134` (`0.49`) | `0.089` (`0.19`) | **`0.021`** (**`0.08`**) |
-| `star_petal`* | `0.110` (`0.30`) | `0.092` (`0.25`) | `0.104` (`0.29`) | `0.147` (`0.56`) | `0.092` (`0.24`) | **`0.030`** (**`0.14`**) |
-| `open_point_to_point` | `0.230` (`0.57`) | `0.203` (`0.53`) | `0.126` (`0.32`) | `0.135` (`0.47`) | `0.177` (`0.47`) | **`0.073`** (**`0.26`**) |
-| **Seen (10 trajs) RMSE** | `0.1995 L` | `0.1880 L` | `0.1155 L` | `0.1391 L` | `0.1399 L` | **`0.0365 L`** (`-73.9%`) |
-| **Unseen (3 zero-shot) RMSE** | `0.1585 L` | `0.1411 L` | `0.0918 L` | `0.1907 L` | `0.1066 L` | **`0.0281 L`** (`-73.6%`) |
-| **All 13 Trajectories RMSE** | `0.1908 L` | `0.1783 L` | `0.1105 L` | `0.1525 L` | `0.1330 L` | **`0.0347 L`** (`3.2×–5.5× lower`) |
-| **Heading RMSE / Speed / OOB** | `0.133 / 0.968 / 0/52` | `0.109 / 0.982 / 0/52` | `0.148 / 1.177 / 0/52` | `0.166 / 0.897 / 0/52` | `0.114 / 0.987 / 0/52` | **`0.070 / 0.896 / 0/52`** |
-| **Compute Latency (1 CPU core)** | `0.0284 ms` | `0.0318 ms` | `0.0329 ms` | `2.4783 ms` | `0.0011 ms` | **`0.0517 ms`** *(ONNX, `48×` faster than NMPC)* |
+| `circle` | `0.318` (`0.49`) | `0.286` (`0.46`) | `0.103` (`0.32`) | `0.157` (`0.30`) | `0.111` (`0.27`) | **`0.019`** (**`0.08`**) |
+| `eight` | `0.126` (`0.35`) | `0.109` (`0.29`) | `0.091` (`0.26`) | `0.154` (`0.60`) | `0.096` (`0.25`) | **`0.018`** (**`0.06`**) |
+| `rose3`* | `0.144` (`0.36`) | `0.133` (`0.34`) | `0.065` (`0.25`) | `0.221` (`0.96`) | `0.070` (`0.24`) | **`0.016`** (**`0.07`**) |
+| `butterfly` | `0.109` (`0.29`) | `0.089` (`0.22`) | `0.084` (`0.27`) | `0.072` (`0.32`) | `0.056` (`0.17`) | **`0.016`** (**`0.05`**) |
+| `rounded_rect` | `0.116` (`0.31`) | `0.119` (`0.25`) | `0.172` (`0.78`) | `0.198` (`0.89`) | `0.094` (`0.40`) | **`0.024`** (**`0.15`**) |
+| `lissajous_2_3`* | `0.205` (`0.49`) | `0.180` (`0.45`) | `0.103` (`0.28`) | `0.099` (`0.25`) | `0.101` (`0.32`) | **`0.036`** (**`0.18`**) |
+| `spiral_smooth` | `0.111` (`0.27`) | `0.104` (`0.27`) | `0.058` (`0.20`) | `0.052` (`0.15`) | `0.069` (`0.28`) | **`0.013`** (**`0.04`**) |
+| `fourier_blob` | `0.276` (`0.51`) | `0.251` (`0.47`) | `0.116` (`0.36`) | `0.096` (`0.21`) | `0.055` (`0.16`) | **`0.024`** (**`0.08`**) |
+| `random_polygon` | `0.137` (`0.31`) | `0.129` (`0.28`) | `0.164` (`0.59`) | `0.132` (`0.58`) | `0.084` (`0.25`) | **`0.025`** (**`0.09`**) |
+| `clothoid_spiral` | `0.268` (`0.61`) | `0.249` (`0.59`) | `0.130` (`0.38`) | `0.150` (`0.38`) | `0.110` (`0.25`) | **`0.022`** (**`0.10`**) |
+| `chicane_slalom` | `0.142` (`0.28`) | `0.135` (`0.26`) | `0.086` (`0.38`) | `0.085` (`0.20`) | `0.074` (`0.24`) | **`0.015`** (**`0.05`**) |
+| `star_petal`* | `0.109` (`0.30`) | `0.093` (`0.26`) | `0.109` (`0.29`) | `0.138` (`0.55`) | `0.069` (`0.24`) | **`0.019`** (**`0.08`**) |
+| `open_point_to_point` | `0.226` (`0.57`) | `0.198` (`0.52`) | `0.134` (`0.33`) | `0.136` (`0.47`) | `0.124` (`0.34`) | **`0.103`** (**`0.36`**) |
+| **Seen (10 trajs) RMSE** | `0.1982 L` | `0.1805 L` | `0.1190 L` | `0.1304 L` | `0.0902 L` | **`0.0376 L`** (`-58.3%` vs VisDOB Base) |
+| **Unseen (3 zero-shot) RMSE** | `0.1577 L` | `0.1399 L` | `0.0944 L` | `0.1608 L` | `0.0813 L` | **`0.0254 L`** (`-68.8%` vs VisDOB Base) |
+| **All 13 Trajectories RMSE** | `0.1896 L` | `0.1720 L` | `0.1138 L` | `0.1380 L` | `0.0883 L` | **`0.0352 L`** (`3.2×–5.4×` lower) |
+| **Heading RMSE / Speed / OOB** | `0.130 / 0.971 / 0/52` | `0.100 / 0.983 / 0/52` | `0.146 / 1.184 / 0/52` | `0.130 / 0.898 / 0/52` | `0.116 / 0.985 / 0/52` | **`0.063 / 0.815 / 0/52`** |
+| **Compute Latency (1 CPU core)** | `0.0301 ms` | `0.0334 ms` | `0.0333 ms` | `2.4058 ms` | `0.0011 ms` | **`0.0561 ms`** *(pure ONNX; `0.1264 ms` e2e)* |
+
+> **Dual-Seed Verification (`0/104 OOB`):** On the held-out `base_seed=2026` suite (52 Stress episodes), `anyAGV v0.3.0` achieves **`0.0211 L` All-13**, **`0.0198 L` Unseen Zero-Shot**, **`0.056 rad` Heading RMSE**, and **`0.0153–0.0160 L`** on Stage-1 Nominal. Across `seed=3000`, `12/13` continuous trajectories achieve **`0.0129–0.0363 L`** (**`4.0×–5.8×`** lower than the best classical controller), with one `17 cm` `open_point_to_point` downhill-ramp episode (`3.3°`) dominating the `open_point_to_point` mean.
 
 ### 2. Scientific Ablation Study (Buckingham-$\Pi$ + RMA Synergy & 4-Layer Enhancer)
 
 ![Scientific Ablation Study](assets/ablation_study_summary.png)
 
-#### A. Real Trained Gap-1 Ablation (`13` Trajectories × `4` Scales, Stage-2 Stress)
+#### A. Real Trained Gap-1 Ablation (`13` Trajectories × `4` Scales, Stage-2 Stress, `base_seed=3000`)
 Both ablation baselines are trained end-to-end on the same Stage-1 + Stage-2 multi-trajectory curriculum (`scripts/train_ablation_baselines.py`):
 
 | Variant | All-13 `cte/L` | Seen-10 `cte/L` | Unseen-3 `cte/L` | `17 cm` | `40 cm` | `70 cm` | **`1.0 m` [0-shot]** | Heading | `OOB` |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Base Law** (Zero-Residual) | `0.1330` | `0.1399` | `0.1066` | `0.1326` | `0.1067` | `0.1682` | `0.1159` | `0.114` | `0/52` |
-| **No-RMA (Pure Buckingham-$\Pi$)** *(72D history zeroed)* | `0.0576` | `0.0627` | `0.0354` | `0.0984` | `0.0435` | `0.0297` | `0.0285` | `0.149` | `0/52` |
-| **No-Buckingham (Raw Units RMA)** *(m, m/s, rad/s)* | `0.0481` | `0.0480` | `0.0486` | `0.0681` | `0.0444` | `0.0282` | `0.0435` | `0.115` | `1/52` |
-| **`anyAGV v0.2.0` Full** (`Buck-Pi + RMA 1D-CNN`) | **`0.0347`** | **`0.0365`** | **`0.0281`** | **`0.0457`** | **`0.0278`** | `0.0386` | **`0.0218`** (`21.8 mm`) | **`0.070`** | **`0/52`** |
+| **Base Law** (`v0.3.0` VisDOB + IntCTE) | `0.0883` | `0.0902` | `0.0813` | `0.1061` | `0.0786` | `0.0839` | `0.0817` | `0.116` | `0/52` |
+| **No-RMA (Pure Buckingham-$\Pi$)** *(72D history zeroed)* | `0.0426` | `0.0434` | `0.0402` | **`0.0518`** | `0.0487` | `0.0381` | `0.0277` | `0.090` | `0/52` |
+| **No-Buckingham (Raw Units RMA)** *(m, m/s, rad/s)* | `0.0526` | `0.0537` | `0.0490` | `0.0792` | `0.0422` | `0.0309` | `0.0455` | `0.100` | `0/52` |
+| **`anyAGV v0.3.0` Full** (`Buck-Pi + RMA 1D-CNN`) | **`0.0352`** | **`0.0376`** | **`0.0254`** | `0.0574` | **`0.0311`** | **`0.0201`** | **`0.0170`** (`17.0 mm`) | **`0.063`** | **`0/52`** |
 
-- **Key Takeaway:** Pure Buckingham-$\Pi$ (`No-RMA`) degrades under fast slip/payload/blackout transients (`0.0984 L` on `17 cm`, `Head = 0.149`), while Raw-Units RMA (`No-Buckingham`) fails zero-shot scale & shape extrapolation (`1.0 m` error doubles to `0.0435 L`, Unseen `0.0486 L`, and hits `1/52 OOB`). Combining both achieves **`0.0218 L` (`21.8 mm`)** zero-shot on a `160 kg` AGV with **`0/52 OOB`**.
+- **Key Takeaway:** Combining Buckingham-$\Pi$ dimensionless scaling with 1D-CNN RMA achieves **`0.0170 L` (`17.0 mm`)** zero-shot on a `160 kg` `1.0 m` AGV (**2.7× better** than `No-Buckingham` `0.0455 L` and **1.6× better** than `No-RMA` `0.0277 L`) and cuts Unseen-3 zero-shot shape error to **`0.0254 L`** (`seed=3000`) / **`0.0198 L`** (`seed=2026`).
 
-#### B. Modular 4-Layer Parallel Enhancer Ablation (on `anyAGV v0.2.0`, 15 s Stress Episodes)
+#### B. Modular 4-Layer Parallel Enhancer Ablation (on `anyAGV v0.3.0`, 15 s Stress Episodes)
 
 | Variant (`OOB = 0/52` across all) | All-13 `cte/L` | Seen-10 `cte/L` | Unseen-3 Zero-Shot `cte/L` | Heading RMSE |
 | :--- | :---: | :---: | :---: | :---: |
-| `v0.2.0` Base + ONNX | `0.0347` | `0.0365` | `0.0281` | `0.070` |
-| `+SpatialILC` *(closed multi-lap memory)* | `0.0351` | `0.0370` | `0.0283` | `0.072` |
-| `+GainCal` *(online steering-gain cal)* | `0.0370` | `0.0396` | **`0.0269`** | `0.071` |
-| `+AdaptiveEMA` *(curvature-adaptive filter)* | **`0.0346`** | **`0.0364`** | `0.0279` | **`0.070`** |
-| `+AntiStiction` *(inner-wheel deadzone lift)* | `0.0350` | `0.0369` | `0.0281` | `0.073` |
-| `Full +4L Enhancer` | `0.0434` | `0.0472` | `0.0272` | `0.082` |
+| `v0.3.0` Base + ONNX | **`0.0352`** | `0.0376` | **`0.0254`** | `0.063` |
+| `+SpatialILC` *(closed multi-lap memory)* | **`0.0352`** | `0.0376` | **`0.0254`** | `0.063` |
+| `+GainCal` *(online steering-gain cal)* | `0.0365` | `0.0390` | `0.0263` | `0.063` |
+| `+AdaptiveEMA` *(curvature-adaptive filter)* | `0.0359` | `0.0380` | `0.0279` | **`0.061`** |
+| `+AntiStiction` *(inner-wheel deadzone lift)* | `0.0354` | `0.0379` | `0.0255` | `0.063` |
+| `Full +4L Enhancer` | `0.0356` | **`0.0373`** | `0.0288` | `0.064` |
 
-### 3. Trajectory, `x(t)/y(t)` & CTE Time Series (MATLAB / Simulink Style)
+### 3. Trajectory, `x(t)/y(t)` & CTE Time Series (MATLAB / Simulink Style, `220 dpi`)
 
 ![Unseen & Diverse Trajectories Summary](assets/stage2_v2_unseen_diverse_summary.png)
 ![Figure-Eight Stress Summary](assets/stage2_4size_eight_summary.png)
@@ -111,8 +114,8 @@ Both ablation baselines are trained end-to-end on the same Stage-1 + Stage-2 mul
 
 - **Interface:** `raw_obs` (`116D` float32, fused `VecNormalize` + `1D-CNN` + `Actor` + `[-1, 1]` clamp) → `residual_action` (`2D` float32)
 - **File size:** `339.1 KB` (see [`models/README_MODELS.md`](models/README_MODELS.md))
-- **Parity `max |SB3 - ORT|`:** **`5.36e-07`** (`< 1e-5`)
-- **Single-thread CPU latency:** **`0.0517 ms/step`** (**`19.34 kHz`**, **48× faster** than `NMPC H=8`)
+- **Parity `max |SB3 - ORT|`:** **`7.75e-07`** (`< 1e-5`)
+- **Single-thread CPU latency:** **`0.0561 ms/step`** pure ONNX (**`17.83 kHz`**, **`43×` faster** than `NMPC H=8`; `0.1264 ms/step` end-to-end Python loop)
 
 ---
 
@@ -157,11 +160,14 @@ pytest tests/ -v
 # 2. Evaluate all 13 trajectories (10 seen + 3 unseen zero-shot) across 4 AGV scales
 python -m anyagv.training.eval_stage1 --stage stage2_payload_slip_stress --all-trajs --baseline --out outputs/baseline_13trajs.json
 
-# 3. Reproduce Classical Controllers vs anyAGV v0.2.0 & Ablation Benchmarks + MATLAB charts
+# 3. Reproduce Classical Controllers vs anyAGV v0.3.0 & Ablation Benchmarks
 python scripts/train_ablation_baselines.py --mode both --stage1-steps 400000 --stage2-steps 800000
 python scripts/eval_benchmarks_and_ablation.py --onnx models/anyagv_stage2_3m.onnx
 
-# 4. Render 2x2 MATLAB/Simulink comparison MP4 videos, GIF & 4x4 summary posters (optional: pip install opencv-python pillow)
+# 4. Generate all 220-dpi IEEE/MATLAB publication figures (posters, Pareto, ablation, heatmap)
+python scripts/plot_publication_figures.py --onnx models/anyagv_stage2_3m.onnx
+
+# 5. Render 2x2 MATLAB/Simulink comparison MP4 videos & GIF (optional: pip install opencv-python pillow)
 python scripts/render_stage2_videos.py --onnx models/anyagv_stage2_3m.onnx
 ```
 
@@ -183,9 +189,10 @@ v_cmd, w_cmd = ctrl.step(x, y, theta, v_obs, w_obs, traj, cam_stale=False)
 
 ---
 
-## Roadmap (`v0.3.0`)
+## Roadmap (`v0.4.0`)
 
-- **Stage 3 (`stage3_mm2m_refinement`):** Full `1.0 m` training distribution, `6°` ramps, `22%` lateral slip, and terminal docking refinement on steep slopes.
+- **From-Scratch Stage-1 → Stage-2 on `v0.3.0` VisDOB Core:** Fresh end-to-end retrain on the Visual-Inertial DOB + warm-start `prev_cmd` core to push governed speed back to `≥ 0.90 × v_gov` while keeping `< 0.020 L` CTE.
+- **Stage 3 (`stage3_mm2m_refinement`):** Full `1.0 m` training distribution, `6°` ramps, `22%` lateral slip, and active steep-slope station-hold refinement.
 - **Hardware Deployment Layer (Group B):** Dynamic obstacle & keep-out zone hooks in `AegisSafetyShield`, watchdog timeout + ONNX inference-budget fallback, and ROS 2 / Serial / UDP hardware bridges.
 
 ---

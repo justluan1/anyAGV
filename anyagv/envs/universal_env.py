@@ -312,11 +312,25 @@ class AnyAGVEnv(gym.Env):
             ParallelControlEnhancer(self.spec_robot, ParallelEnhancerConfig()) if self.enable_enhancer else None
         )
 
-        tt = (
-            self.fixed_traj_type
-            if self.fixed_traj_type is not None
-            else str(self._rng.choice(self.dr.traj_types))
-        )
+        if self.fixed_traj_type is not None:
+            tt = self.fixed_traj_type
+        else:
+            # Hard-curvature curriculum weighting across the 10 seen families (3 unseen shapes remain strictly held out)
+            hard_weights = {
+                "circle": 0.70,
+                "spiral_smooth": 0.75,
+                "eight": 1.00,
+                "fourier_blob": 1.00,
+                "butterfly": 1.15,
+                "rounded_rect": 1.15,
+                "chicane_slalom": 1.20,
+                "clothoid_spiral": 1.25,
+                "random_polygon": 1.30,
+                "open_point_to_point": 1.35,
+            }
+            ws = np.array([hard_weights.get(t, 1.0) for t in self.dr.traj_types], dtype=np.float64)
+            ws /= ws.sum()
+            tt = str(self._rng.choice(self.dr.traj_types, p=ws))
         rel_scale = float(self._rng.uniform(0.40, 0.64)) if self.fixed_traj_type is None else 0.56
         rel_speed = float(self._rng.uniform(0.42, 0.80)) if self.fixed_traj_type is None else 0.64
         closed = tt != "open_point_to_point"
@@ -346,6 +360,7 @@ class AnyAGVEnv(gym.Env):
         self._time_since_cam = 0.0
         self._prev_act = np.zeros(2, dtype=np.float64)
         self._prev_cmd_exec = (v0, w0)
+        self.core.prev_cmd = (float(v0), float(w0))
         self._prev_dv_exec = 0.0
         self._prev_dw_exec = 0.0
         self._prev_reward = 0.0
@@ -378,9 +393,12 @@ class AnyAGVEnv(gym.Env):
                 start = int(self._rng.integers(15, max(16, self.max_episode_steps - dur - 5)))
                 self._burst_windows.append((start, start + dur - 1))
 
+        V0_norm = _clamp(v0 / max(self.spec_robot.char_speed_ms, 1e-6), -1.5, 1.5)
+        W0_norm = _clamp(w0 / max(self.spec_robot.char_omega_rads, 1e-6), -1.5, 1.5)
+        init_hist = np.array([V0_norm, W0_norm, V0_norm, W0_norm, 0.0, 0.0], dtype=np.float32)
         self._history.clear()
         for _ in range(HISTORY_STEPS):
-            self._history.append(np.zeros(HISTORY_FEAT_DIM, dtype=np.float32))
+            self._history.append(init_hist.copy())
 
         self._cam_queue.clear()
         for _ in range(max(2, self._cam_delay_steps + 2)):
@@ -429,7 +447,7 @@ class AnyAGVEnv(gym.Env):
             self.traj, x_obs, y_obs, t_ref, cam_stale=cam_stale, v_est=v_obs, consume_resync=True
         )
         int_ey, _, _ = self.core.update_telemetry_state(
-            x_obs, y_obs, th_obs, w_obs, self.traj, t_ref, s_star=s_star
+            x_obs, y_obs, th_obs, w_obs, self.traj, t_ref, s_star=s_star, cam_stale=cam_stale
         )
         v_base, w_base, k_max, ey_body = self.core.compute_base_command(
             x_obs, y_obs, th_obs, v_obs, w_obs, self.traj, t_ref, s_star=s_star
@@ -630,18 +648,31 @@ class AnyAGVEnv(gym.Env):
 
         ec_norm = abs(ec_true) / L
         cut_mult = 1.80 if (ec_true * kap_true < 0.0 and abs(kap_true) * L > 0.30) else 1.0
-        cost_track_narrow = 1.0 - math.exp(-((ec_norm * cut_mult) / 0.06) ** 2)
-        cost_track_wide = 0.45 * min(ec_norm * cut_mult, 2.0)
-        cost_head = 0.35 * (1.0 - math.cos(eth_true))
+        # Multi-scale precision MM2M kernel: sharp fine pull below 2% L + mid-range + linear wide pull
+        cost_track_fine = 1.0 - math.exp(-((ec_norm * cut_mult) / 0.020) ** 2)
+        cost_track_mid = 1.0 - math.exp(-((ec_norm * cut_mult) / 0.065) ** 2)
+        cost_track_wide = 0.50 * min(ec_norm * cut_mult, 2.0)
+        # Dual-scale heading kernel: sharp fine alignment below ~5 deg + global cosine pull
+        cost_head = 0.55 * (1.0 - math.exp(-((eth_true) / 0.085) ** 2)) + 0.40 * (1.0 - math.cos(eth_true))
 
-        v_l_ref, v_r_ref = wprof[0], wprof[1]
-        whl_err = math.hypot((self.plant.v_l - v_l_ref) / V, (self.plant.v_r - v_r_ref) / V)
-        cost_wheel = 0.35 * min(whl_err, 2.0)
+        # Ground-frame velocity & yaw-rate matching (rewards compensating tire slip instead of penalizing wheel spin)
+        v_gov_cur = self.core.last_v_ref_safe if self.core.last_v_ref_safe > 0.0 else traj_v_nom_safe(self.traj, V)
+        in_dock_approach = (not self.traj.closed) and (
+            (self.traj.total_length - s_star) < 0.75 * L or self.core.last_dist_to_goal_rel_l < 0.25
+        )
+        if in_dock_approach:
+            cost_wheel = 0.0
+            d_goal_true = self.traj.distance_to_goal(x_t, y_t)
+            cost_dock = 0.0 if self.core.dock_latched else (0.60 * min(d_goal_true / L, 1.0))
+        else:
+            w_ref_true = v_gov_cur * kap_true
+            vel_err = math.hypot((self.plant.v_long - v_gov_cur) / V, 0.55 * (self.plant.w_true - w_ref_true) / Omega)
+            cost_wheel = 0.25 * min(vel_err, 2.0)
+            cost_dock = 0.0
 
         du = float(np.linalg.norm(act - self._prev_act))
         cost_smooth = self.w_smooth * du * du
         # Disable action L2 regularization inside open-path docking approach (< 1.0 L) to avoid deadzone stall
-        in_dock_approach = (not self.traj.closed) and (self.core.last_dist_to_goal_rel_l < 0.25)
         eff_act_l2 = 0.0 if in_dock_approach else self.w_act_l2
         cost_act_l2 = eff_act_l2 * float(act[0] * act[0] + act[1] * act[1])
         self._prev_act = act.copy()
@@ -658,8 +689,7 @@ class AnyAGVEnv(gym.Env):
         self._prev_dw_exec = dw_exec
 
         # Optional symmetric speed-matching penalty (keeps zero-ceiling <= 0, prevents both crawling and overspeeding)
-        v_gov_cur = self.core.last_v_ref_safe if self.core.last_v_ref_safe > 0.0 else traj_v_nom_safe(self.traj, V)
-        if v_gov_cur > 0.08 * V and not self.core.dock_latched:
+        if v_gov_cur > 0.08 * V and not self.core.dock_latched and not in_dock_approach:
             speed_err = _clamp(abs(self.plant.v_long - v_gov_cur) / max(v_gov_cur, 1e-6), 0.0, 1.0)
         else:
             speed_err = 0.0
@@ -668,10 +698,12 @@ class AnyAGVEnv(gym.Env):
         bound = spec.workspace_half_m - 0.15 * spec.body_radius_m
         oob = bool(abs(x_t) > bound or abs(y_t) > bound)
         reward = -(
-            1.5 * cost_track_narrow
+            1.25 * cost_track_fine
+            + 1.00 * cost_track_mid
             + cost_track_wide
             + cost_head
             + cost_wheel
+            + cost_dock
             + cost_smooth
             + cost_jerk
             + cost_act_l2
