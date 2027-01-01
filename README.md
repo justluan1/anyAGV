@@ -45,17 +45,32 @@ For full mathematical derivations, scaling laws, and phased acceptance gates, se
 
 ### Core Mathematical Formulation
 
-1. **Buckingham-$\Pi$ Dimensionless Scaling Basis (`robot_spec.py`):**
-   $$L = \text{axle\_track\_m}, \quad V = v_{\max}, \quad T_c = \frac{L}{V}, \quad \Omega = \min\!\left(\omega_{\max},\; \frac{2V}{L}\right)$$
-   $$\tilde{e}_x = \frac{e_x}{L}, \quad \tilde{e}_y = \frac{e_y}{L}, \quad \tilde{\kappa} = \kappa L, \quad \tilde{\tau}_m = \frac{\tau_m}{T_c}, \quad \tilde{v} = \frac{v}{V}, \quad \tilde{\omega} = \frac{\omega}{\Omega}$$
-   *Key invariant:* $|\tilde{\kappa}| = 2$ always corresponds to pivoting around the inner wheel ($v_{\text{in}} = 0$), independent of chassis size (`17 cm` or `1.0 m`).
+1. **Buckingham-Π Dimensionless Scaling Basis (`robot_spec.py`):**
+
+```math
+L = L_{\text{track}}, \quad V = v_{\max}, \quad T_c = \frac{L}{V}, \quad \Omega = \min\!\left(\omega_{\max},\; \frac{2V}{L}\right)
+```
+
+```math
+\tilde{e}_x = \frac{e_x}{L}, \quad \tilde{e}_y = \frac{e_y}{L}, \quad \tilde{\kappa} = \kappa L, \quad \tilde{\tau}_m = \frac{\tau_m}{T_c}, \quad \tilde{v} = \frac{v}{V}, \quad \tilde{\omega} = \frac{\omega}{\Omega}
+```
+
+   *Key invariant:* $|\tilde{\kappa}| = 2$ always corresponds to pivoting around the inner wheel ($v_{\text{in}} = 0$), independent of chassis size (`17 cm` or `1.0 m`), where $L_{\text{track}}$ is `axle_track_m`.
 
 2. **Visual-Inertial Delay-Matched Slip DOB (`physics_base.py`):**
-   $$\omega_{\text{meas}} = (1 - \beta)\,\omega_{\text{odom}} + \beta\,\omega_{\text{cam,LPF}}, \qquad \hat{d}_\omega \leftarrow \operatorname{clip}\!\left(\hat{d}_\omega + \gamma_{\text{dob}}\big(k_{\text{dob}}(\omega_{\text{meas}} - \hat{\omega}_{\text{nom}}) - \hat{d}_\omega\big),\; \pm 0.28\,\Omega\right)$$
-   Fuses spike-rejected visual heading rate $\omega_{\text{cam}} = \operatorname{wrap}(\Delta\theta_{\text{obs}})/\Delta t$ with encoder rates to expose encoder-blind tire slip understeer (zero privileged inputs).
+
+```math
+\omega_{\text{meas}} = (1 - \beta)\,\omega_{\text{odom}} + \beta\,\omega_{\text{cam,LPF}}, \qquad \hat{d}_\omega \leftarrow \mathrm{clip}\!\left(\hat{d}_\omega + \gamma_{\text{dob}}\big(k_{\text{dob}}(\omega_{\text{meas}} - \hat{\omega}_{\text{nom}}) - \hat{d}_\omega\big),\; \pm 0.28\,\Omega\right)
+```
+
+   Fuses spike-rejected visual heading rate $\omega_{\text{cam}} = \mathrm{wrap}(\Delta\theta_{\text{obs}})/\Delta t$ with encoder rates to expose encoder-blind tire slip understeer (zero privileged inputs).
 
 3. **Aegis Analytical Braking-Cone CBF (`aegis_cbf.py`):**
-   $$d_{\text{safe}}(v) = m_{\text{wall}} + \frac{v^2}{2\,a_{\text{brake,eff}}}, \qquad v_{\text{lim}}(d_{\text{cl}}) = \sqrt{2\,(0.667\,a_{\text{brake,eff}})\,\max(0,\; d_{\text{cl}} - m_{\text{wall}} - p_{\text{pad}})}$$
+
+```math
+d_{\text{safe}}(v) = m_{\text{wall}} + \frac{v^2}{2\,a_{\text{brake,eff}}}, \qquad v_{\text{lim}}(d_{\text{cl}}) = \sqrt{2\,(0.667\,a_{\text{brake,eff}})\,\max\!\left(0,\; d_{\text{cl}} - m_{\text{wall}} - p_{\text{pad}}\right)}
+```
+
    with slip-derated deceleration $a_{\text{brake,eff}}$ and `O(1)` closed-form projection (no QP solver, `< 0.02 ms/step`, `0/104 OOB`).
 
 ---

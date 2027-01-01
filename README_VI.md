@@ -45,17 +45,32 @@ Xem chi tiết công thức toán học và 5 tầng kiến trúc tại [`ARCHIT
 
 ### Công thức Toán học Cốt lõi
 
-1. **Hệ chuẩn hóa không thứ nguyên Buckingham-$\Pi$ (`robot_spec.py`):**
-   $$L = \text{axle\_track\_m}, \quad V = v_{\max}, \quad T_c = \frac{L}{V}, \quad \Omega = \min\!\left(\omega_{\max},\; \frac{2V}{L}\right)$$
-   $$\tilde{e}_x = \frac{e_x}{L}, \quad \tilde{e}_y = \frac{e_y}{L}, \quad \tilde{\kappa} = \kappa L, \quad \tilde{\tau}_m = \frac{\tau_m}{T_c}, \quad \tilde{v} = \frac{v}{V}, \quad \tilde{\omega} = \frac{\omega}{\Omega}$$
-   *Bất biến then chốt:* $|\tilde{\kappa}| = 2$ luôn tương ứng điểm quay quanh bánh trong ($v_{\text{in}} = 0$), bất kể cỡ xe (`17 cm` hay `1.0 m`).
+1. **Hệ chuẩn hóa không thứ nguyên Buckingham-Π (`robot_spec.py`):**
+
+```math
+L = L_{\text{track}}, \quad V = v_{\max}, \quad T_c = \frac{L}{V}, \quad \Omega = \min\!\left(\omega_{\max},\; \frac{2V}{L}\right)
+```
+
+```math
+\tilde{e}_x = \frac{e_x}{L}, \quad \tilde{e}_y = \frac{e_y}{L}, \quad \tilde{\kappa} = \kappa L, \quad \tilde{\tau}_m = \frac{\tau_m}{T_c}, \quad \tilde{v} = \frac{v}{V}, \quad \tilde{\omega} = \frac{\omega}{\Omega}
+```
+
+   *Bất biến then chốt:* $|\tilde{\kappa}| = 2$ luôn tương ứng điểm quay quanh bánh trong ($v_{\text{in}} = 0$), bất kể cỡ xe (`17 cm` hay `1.0 m`), với $L_{\text{track}}$ là `axle_track_m`.
 
 2. **Visual-Inertial Delay-Matched Slip DOB (`physics_base.py`):**
-   $$\omega_{\text{meas}} = (1 - \beta)\,\omega_{\text{odom}} + \beta\,\omega_{\text{cam,LPF}}, \qquad \hat{d}_\omega \leftarrow \operatorname{clip}\!\left(\hat{d}_\omega + \gamma_{\text{dob}}\big(k_{\text{dob}}(\omega_{\text{meas}} - \hat{\omega}_{\text{nom}}) - \hat{d}_\omega\big),\; \pm 0.28\,\Omega\right)$$
-   Hòa trộn vận tốc góc thị giác đã lọc gai $\omega_{\text{cam}} = \operatorname{wrap}(\Delta\theta_{\text{obs}})/\Delta t$ với encoder để phát hiện trượt ngang mù encoder (không dùng privileged data).
+
+```math
+\omega_{\text{meas}} = (1 - \beta)\,\omega_{\text{odom}} + \beta\,\omega_{\text{cam,LPF}}, \qquad \hat{d}_\omega \leftarrow \mathrm{clip}\!\left(\hat{d}_\omega + \gamma_{\text{dob}}\big(k_{\text{dob}}(\omega_{\text{meas}} - \hat{\omega}_{\text{nom}}) - \hat{d}_\omega\big),\; \pm 0.28\,\Omega\right)
+```
+
+   Hòa trộn vận tốc góc thị giác đã lọc gai $\omega_{\text{cam}} = \mathrm{wrap}(\Delta\theta_{\text{obs}})/\Delta t$ với encoder để phát hiện trượt ngang mù encoder (không dùng privileged data).
 
 3. **Hàm rào chắn giải tích Aegis Braking-Cone CBF (`aegis_cbf.py`):**
-   $$d_{\text{safe}}(v) = m_{\text{wall}} + \frac{v^2}{2\,a_{\text{brake,eff}}}, \qquad v_{\text{lim}}(d_{\text{cl}}) = \sqrt{2\,(0.667\,a_{\text{brake,eff}})\,\max(0,\; d_{\text{cl}} - m_{\text{wall}} - p_{\text{pad}})}$$
+
+```math
+d_{\text{safe}}(v) = m_{\text{wall}} + \frac{v^2}{2\,a_{\text{brake,eff}}}, \qquad v_{\text{lim}}(d_{\text{cl}}) = \sqrt{2\,(0.667\,a_{\text{brake,eff}})\,\max\!\left(0,\; d_{\text{cl}} - m_{\text{wall}} - p_{\text{pad}}\right)}
+```
+
    tự động giảm gia tốc phanh $a_{\text{brake,eff}}$ trên sàn trơn, chiếu nghiệm đóng `O(1)` (không dùng QP solver, `< 0.02 ms/step`, `0/104 OOB`).
 
 ---
