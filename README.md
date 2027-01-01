@@ -43,6 +43,21 @@ flowchart LR
 
 For full mathematical derivations, scaling laws, and phased acceptance gates, see [`ARCHITECTURE.md`](ARCHITECTURE.md).
 
+### Core Mathematical Formulation
+
+1. **Buckingham-$\Pi$ Dimensionless Scaling Basis (`robot_spec.py`):**
+   $$L = \text{axle\_track\_m}, \quad V = v_{\max}, \quad T_c = \frac{L}{V}, \quad \Omega = \min\!\left(\omega_{\max},\; \frac{2V}{L}\right)$$
+   $$\tilde{e}_x = \frac{e_x}{L}, \quad \tilde{e}_y = \frac{e_y}{L}, \quad \tilde{\kappa} = \kappa L, \quad \tilde{\tau}_m = \frac{\tau_m}{T_c}, \quad \tilde{v} = \frac{v}{V}, \quad \tilde{\omega} = \frac{\omega}{\Omega}$$
+   *Key invariant:* $|\tilde{\kappa}| = 2$ always corresponds to pivoting around the inner wheel ($v_{\text{in}} = 0$), independent of chassis size (`17 cm` or `1.0 m`).
+
+2. **Visual-Inertial Delay-Matched Slip DOB (`physics_base.py`):**
+   $$\omega_{\text{meas}} = (1 - \beta)\,\omega_{\text{odom}} + \beta\,\omega_{\text{cam,LPF}}, \qquad \hat{d}_\omega \leftarrow \operatorname{clip}\!\left(\hat{d}_\omega + \gamma_{\text{dob}}\big(k_{\text{dob}}(\omega_{\text{meas}} - \hat{\omega}_{\text{nom}}) - \hat{d}_\omega\big),\; \pm 0.28\,\Omega\right)$$
+   Fuses spike-rejected visual heading rate $\omega_{\text{cam}} = \operatorname{wrap}(\Delta\theta_{\text{obs}})/\Delta t$ with encoder rates to expose encoder-blind tire slip understeer (zero privileged inputs).
+
+3. **Aegis Analytical Braking-Cone CBF (`aegis_cbf.py`):**
+   $$d_{\text{safe}}(v) = m_{\text{wall}} + \frac{v^2}{2\,a_{\text{brake,eff}}}, \qquad v_{\text{lim}}(d_{\text{cl}}) = \sqrt{2\,(0.667\,a_{\text{brake,eff}})\,\max(0,\; d_{\text{cl}} - m_{\text{wall}} - p_{\text{pad}})}$$
+   with slip-derated deceleration $a_{\text{brake,eff}}$ and `O(1)` closed-form projection (no QP solver, `< 0.02 ms/step`, `0/104 OOB`).
+
 ---
 
 ## Benchmark & Ablation Suite (`13` Trajectories × `4` Scales = `52` Stage-2 Stress Episodes)
@@ -106,13 +121,23 @@ Both ablation baselines are trained end-to-end on the same Stage-1 + Stage-2 mul
 | `+AntiStiction` *(inner-wheel deadzone lift)* | `0.0354` | `0.0379` | `0.0255` | `0.063` |
 | `Full +4L Enhancer` | `0.0356` | **`0.0373`** | `0.0288` | `0.064` |
 
-### 3. Trajectory, `x(t)/y(t)` & CTE Time Series (MATLAB / Simulink Style, `220 dpi`)
+### 3. Disturbance Regime & Dual-Seed Robustness Breakdown (`104` Stress Episodes)
+
+![Dual-Seed Size and Disturbance Regime Breakdown](assets/fig_size_and_regime_breakdown.png)
+
+| Variant (`base_seed=2026`, `52` Stress eps) | Clean Straight | Clean Corner | Cam Blackout | Slip Patch | Payload Jump | High Delay (`100 ms`) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| `Round 1` *(No VisDOB)* | `1.66% L` | `2.43% L` | `2.78% L` | `3.04% L` | `3.21% L` | `3.35% L` |
+| `Round 3` *(Pre-hill-hold)* | **`1.55% L`** | `2.13% L` | `2.63% L` | `2.72% L` | `2.74% L` | `2.85% L` |
+| **`anyAGV v0.3.0 Final`** *(Live)* | `1.76% L` | **`1.95% L`** | **`2.22% L`** | **`2.53% L`** | **`2.20% L`** | **`1.80% L`** |
+
+### 4. Trajectory, `x(t)/y(t)` & CTE Time Series (MATLAB / Simulink Style, `220 dpi`)
 
 ![Unseen & Diverse Trajectories Summary](assets/stage2_v2_unseen_diverse_summary.png)
 ![Figure-Eight Stress Summary](assets/stage2_4size_eight_summary.png)
 ![Multi-Trajectory Stress Summary](assets/stage2_4size_multi_traj_summary.png)
 
-### 4. ONNX Runtime Verification (`models/anyagv_stage2_3m.onnx`)
+### 5. ONNX Runtime Verification (`models/anyagv_stage2_3m.onnx`)
 
 - **Interface:** `raw_obs` (`116D` float32, fused `VecNormalize` + `1D-CNN` + `Actor` + `[-1, 1]` clamp) → `residual_action` (`2D` float32)
 - **File size:** `339.1 KB` (see [`models/README_MODELS.md`](models/README_MODELS.md))
@@ -162,9 +187,10 @@ pytest tests/ -v
 # 2. Evaluate all 13 trajectories (10 seen + 3 unseen zero-shot) across 4 AGV scales
 python -m anyagv.training.eval_stage1 --stage stage2_payload_slip_stress --all-trajs --baseline --out outputs/baseline_13trajs.json
 
-# 3. Reproduce Classical Controllers vs anyAGV v0.3.0 & Ablation Benchmarks
-python scripts/train_ablation_baselines.py --mode both --stage1-steps 400000 --stage2-steps 800000
+# 3. Reproduce Classical Controllers vs anyAGV v0.3.0 & Ablation Benchmarks (~2 min CPU)
 python scripts/eval_benchmarks_and_ablation.py --onnx models/anyagv_stage2_3m.onnx
+# (Optional: retrain Gap-1 ablation baselines from scratch)
+python scripts/train_ablation_baselines.py --mode both --stage1-steps 400000 --stage2-steps 800000
 
 # 4. Generate all 220-dpi IEEE/MATLAB publication figures (posters, Pareto, ablation, heatmap)
 python scripts/plot_publication_figures.py --onnx models/anyagv_stage2_3m.onnx

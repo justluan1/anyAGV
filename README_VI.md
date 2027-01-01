@@ -43,6 +43,21 @@ flowchart LR
 
 Xem chi tiết công thức toán học và 5 tầng kiến trúc tại [`ARCHITECTURE.md`](ARCHITECTURE.md).
 
+### Công thức Toán học Cốt lõi
+
+1. **Hệ chuẩn hóa không thứ nguyên Buckingham-$\Pi$ (`robot_spec.py`):**
+   $$L = \text{axle\_track\_m}, \quad V = v_{\max}, \quad T_c = \frac{L}{V}, \quad \Omega = \min\!\left(\omega_{\max},\; \frac{2V}{L}\right)$$
+   $$\tilde{e}_x = \frac{e_x}{L}, \quad \tilde{e}_y = \frac{e_y}{L}, \quad \tilde{\kappa} = \kappa L, \quad \tilde{\tau}_m = \frac{\tau_m}{T_c}, \quad \tilde{v} = \frac{v}{V}, \quad \tilde{\omega} = \frac{\omega}{\Omega}$$
+   *Bất biến then chốt:* $|\tilde{\kappa}| = 2$ luôn tương ứng điểm quay quanh bánh trong ($v_{\text{in}} = 0$), bất kể cỡ xe (`17 cm` hay `1.0 m`).
+
+2. **Visual-Inertial Delay-Matched Slip DOB (`physics_base.py`):**
+   $$\omega_{\text{meas}} = (1 - \beta)\,\omega_{\text{odom}} + \beta\,\omega_{\text{cam,LPF}}, \qquad \hat{d}_\omega \leftarrow \operatorname{clip}\!\left(\hat{d}_\omega + \gamma_{\text{dob}}\big(k_{\text{dob}}(\omega_{\text{meas}} - \hat{\omega}_{\text{nom}}) - \hat{d}_\omega\big),\; \pm 0.28\,\Omega\right)$$
+   Hòa trộn vận tốc góc thị giác đã lọc gai $\omega_{\text{cam}} = \operatorname{wrap}(\Delta\theta_{\text{obs}})/\Delta t$ với encoder để phát hiện trượt ngang mù encoder (không dùng privileged data).
+
+3. **Hàm rào chắn giải tích Aegis Braking-Cone CBF (`aegis_cbf.py`):**
+   $$d_{\text{safe}}(v) = m_{\text{wall}} + \frac{v^2}{2\,a_{\text{brake,eff}}}, \qquad v_{\text{lim}}(d_{\text{cl}}) = \sqrt{2\,(0.667\,a_{\text{brake,eff}})\,\max(0,\; d_{\text{cl}} - m_{\text{wall}} - p_{\text{pad}})}$$
+   tự động giảm gia tốc phanh $a_{\text{brake,eff}}$ trên sàn trơn, chiếu nghiệm đóng `O(1)` (không dùng QP solver, `< 0.02 ms/step`, `0/104 OOB`).
+
 ---
 
 ## Bộ Benchmark & Ablation (`13` Quỹ đạo × `4` Cỡ xe = `52` Episodes Stage-2 Stress)
@@ -106,13 +121,23 @@ Tái lập bằng `scripts/train_ablation_baselines.py`:
 | `+AntiStiction` *(chống khựng bánh trong)* | `0.0354` | `0.0379` | `0.0255` | `0.063` |
 | `Full +4L Enhancer` | `0.0356` | **`0.0373`** | `0.0288` | `0.064` |
 
-### 3. Đồ thị Quỹ đạo, `x(t)/y(t)` & CTE theo Thời gian (Chuẩn MATLAB / Simulink, `220 dpi`)
+### 3. Phân rã sai số theo Chế độ Nhiễu & Kiểm chứng Kép (`104` Kịch bản Stress)
+
+![Phân rã sai số đa seed và chế độ nhiễu](assets/fig_size_and_regime_breakdown.png)
+
+| Biến thể (`base_seed=2026`, `52` Stress eps) | Đường thẳng sạch | Cua sạch | Mất camera | Mảng sàn trơn | Nhảy tải | Trễ cao (`100 ms`) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| `Round 1` *(Chưa có VisDOB)* | `1.66% L` | `2.43% L` | `2.78% L` | `3.04% L` | `3.21% L` | `3.35% L` |
+| `Round 3` *(Trước vá hill-hold)* | **`1.55% L`** | `2.13% L` | `2.63% L` | `2.72% L` | `2.74% L` | `2.85% L` |
+| **`anyAGV v0.3.0 Final`** *(Live)* | `1.76% L` | **`1.95% L`** | **`2.22% L`** | **`2.53% L`** | **`2.20% L`** | **`1.80% L`** |
+
+### 4. Đồ thị Quỹ đạo, `x(t)/y(t)` & CTE theo Thời gian (Chuẩn MATLAB / Simulink, `220 dpi`)
 
 ![Tổng hợp quỹ đạo đa dạng & chưa từng thấy](assets/stage2_v2_unseen_diverse_summary.png)
 ![Tổng hợp hình số 8 Stage 2](assets/stage2_4size_eight_summary.png)
 ![Tổng hợp đa quỹ đạo Stage 2](assets/stage2_4size_multi_traj_summary.png)
 
-### 4. Kiểm chứng ONNX Runtime (`models/anyagv_stage2_3m.onnx`)
+### 5. Kiểm chứng ONNX Runtime (`models/anyagv_stage2_3m.onnx`)
 
 - **Giao diện:** `raw_obs` (`116D` float32, đã gộp `VecNormalize` + `1D-CNN` + `Actor` + kẹp `[-1, 1]`) → `residual_action` (`2D` float32)
 - **Dung lượng:** `339.1 KB` (chi tiết tại [`models/README_MODELS.md`](models/README_MODELS.md))
@@ -162,9 +187,10 @@ pytest tests/ -v
 # 2. Đánh giá 13 họ quỹ đạo (10 seen + 3 unseen zero-shot) trên 4 cỡ xe
 python -m anyagv.training.eval_stage1 --stage stage2_payload_slip_stress --all-trajs --baseline --out outputs/baseline_13trajs.json
 
-# 3. Tái lập toàn bộ Benchmark kinh điển (Kanayama/BS/SMC/NMPC) + Ablation Gap-1
-python scripts/train_ablation_baselines.py --mode both --stage1-steps 400000 --stage2-steps 800000
+# 3. Tái lập toàn bộ Benchmark kinh điển (Kanayama/BS/SMC/NMPC) + Ablation Gap-1 (~2 phút CPU)
 python scripts/eval_benchmarks_and_ablation.py --onnx models/anyagv_stage2_3m.onnx
+# (Tùy chọn: train lại từ đầu 2 biến thể Ablation Gap-1)
+python scripts/train_ablation_baselines.py --mode both --stage1-steps 400000 --stage2-steps 800000
 
 # 4. Xuất toàn bộ đồ thị 220 dpi chuẩn IEEE/MATLAB (poster 4x4, Pareto, Ablation, Heatmap)
 python scripts/plot_publication_figures.py --onnx models/anyagv_stage2_3m.onnx
