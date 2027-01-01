@@ -8,7 +8,7 @@
 > **Câu hỏi cốt lõi:** *Làm sao để một model duy nhất (`339 KB`) chạy thẳng từ robot `1 kg` (`17 cm`) sang AGV `160 kg` (`1.0 m`, zero-shot) — không train lại, không tune PID tay và không vỡ an toàn?*
 
 **Lõi Điều khiển Residual RL Vật lý Bất biến Tỷ lệ & Lá chắn An toàn Aegis CBF cho Mọi AGV Dẫn động Vi sai.**  
-Phiên bản kế nhiệm tổng quát hóa từ [SafeServo](https://github.com/justluan1/SafeServo) (`v3.0`, trước đây là `mobile_robot_tracking_rl`), thay thế toàn bộ hằng số gắn cứng của một robot đơn lẻ bằng **kiến trúc điều khiển & RL không thứ nguyên theo định lý Buckingham-$\Pi$**, cho phép **1 file ONNX duy nhất (`339 KB`)** chạy xuyên dải từ **mini-robot `17 cm` (`1 kg`) tới AGV công nghiệp `1.0 m` (`160 kg`, ngoại suy zero-shot)** trên **13 họ quỹ đạo (gồm 3 họ chưa từng thấy khi train)** dưới điều kiện sàn trơn, nhảy tải đột ngột, dốc `4°` và mất định vị `150–300 ms` — giữ **`0/104 OOB`** trên cả 2 bộ seed Stress độc lập (`base_seed=2026` & `3000`).
+Phiên bản kế nhiệm tổng quát hóa từ [SafeServo](https://github.com/justluan1/SafeServo) (`v3.0`, trước đây là `mobile_robot_tracking_rl`), thay thế toàn bộ hằng số gắn cứng của một robot đơn lẻ bằng **kiến trúc điều khiển & RL không thứ nguyên theo định lý Buckingham-Π**, cho phép **1 file ONNX duy nhất (`339 KB`)** chạy xuyên dải từ **mini-robot `17 cm` (`1 kg`) tới AGV công nghiệp `1.0 m` (`160 kg`, ngoại suy zero-shot)** trên **13 họ quỹ đạo (gồm 3 họ chưa từng thấy khi train)** dưới điều kiện sàn trơn, nhảy tải đột ngột, dốc `4°` và mất định vị `150–300 ms` — giữ **`0/104 OOB`** trên cả 2 bộ seed Stress độc lập (`base_seed=2026` & `3000`).
 
 ![Demo 4 cỡ xe Stage-2](assets/anyagv_stage2_demo.gif)
 
@@ -17,7 +17,7 @@ Phiên bản kế nhiệm tổng quát hóa từ [SafeServo](https://github.com/
 ## Điểm mới của `v0.3.0` (Visual-Inertial Slip DOB, Hàm thưởng Bù trượt & Bộ hình IEEE `220 dpi`)
 
 1. **Visual-Inertial Slip DOB & Tích phân CTE chống windup ([physics_base.py](anyagv/control/physics_base.py)):**
-   - Hòa trộn vận tốc góc thị giác `d(θ_obs)/dt` đã lọc gai vào bộ quan sát nhiễu DOB chuẩn Buckingham-$\Pi$ (100% không dùng privileged data), phát hiện trượt ngang mù encoder và cắt sai số **Base Law thuần `-33.6%`** (`0.1330 L → 0.0883 L`, vượt cả `Adaptive SMC` `0.1138 L` ngay cả khi chưa bật RL).
+   - Hòa trộn vận tốc góc thị giác `d(θ_obs)/dt` đã lọc gai vào bộ quan sát nhiễu DOB chuẩn Buckingham-Π (100% không dùng privileged data), phát hiện trượt ngang mù encoder và cắt sai số **Base Law thuần `-33.6%`** (`0.1330 L → 0.0883 L`, vượt cả `Adaptive SMC` `0.1138 L` ngay cả khi chưa bật RL).
    - Bổ sung tích phân CTE có kẹp biên (`ki_ey`) và tách riêng phanh lùi giữ dốc tại đích (`dist_fade`) khỏi hệ số tắt residual (`min(dist_goal, s_rem)`).
 2. **Hàm thưởng khung đất không phạt bù trượt & Vá sốc khởi động ([universal_env.py](anyagv/envs/universal_env.py), [onnx_controller.py](anyagv/control/onnx_controller.py)):**
    - Đổi `cost_wheel` từ tốc độ bánh động học sang vận tốc khung đất `(v_long, w_true)`, thêm hạt nhân chính xác đa tầng (`σ = 0.020 / 0.065 L`) và góc hướng tinh (`σ_θ = 0.085 rad`).
@@ -60,7 +60,11 @@ L = L_{\text{track}}, \quad V = v_{\max}, \quad T_c = \frac{L}{V}, \quad \Omega 
 2. **Visual-Inertial Delay-Matched Slip DOB (`physics_base.py`):**
 
 ```math
-\omega_{\text{meas}} = (1 - \beta)\,\omega_{\text{odom}} + \beta\,\omega_{\text{cam,LPF}}, \qquad \hat{d}_\omega \leftarrow \mathrm{clip}\!\left(\hat{d}_\omega + \gamma_{\text{dob}}\big(k_{\text{dob}}(\omega_{\text{meas}} - \hat{\omega}_{\text{nom}}) - \hat{d}_\omega\big),\; \pm 0.28\,\Omega\right)
+\omega_{\text{meas}} = (1 - \beta)\,\omega_{\text{odom}} + \beta\,\omega_{\text{cam,LPF}}
+```
+
+```math
+\hat{d}_\omega \leftarrow \mathrm{clip}\!\left(\hat{d}_\omega + \gamma_{\text{dob}}\big(k_{\text{dob}}(\omega_{\text{meas}} - \hat{\omega}_{\text{nom}}) - \hat{d}_\omega\big),\; \pm 0.28\,\Omega\right)
 ```
 
    Hòa trộn vận tốc góc thị giác đã lọc gai $\omega_{\text{cam}} = \mathrm{wrap}(\Delta\theta_{\text{obs}})/\Delta t$ với encoder để phát hiện trượt ngang mù encoder (không dùng privileged data).
@@ -68,7 +72,11 @@ L = L_{\text{track}}, \quad V = v_{\max}, \quad T_c = \frac{L}{V}, \quad \Omega 
 3. **Hàm rào chắn giải tích Aegis Braking-Cone CBF (`aegis_cbf.py`):**
 
 ```math
-d_{\text{safe}}(v) = m_{\text{wall}} + \frac{v^2}{2\,a_{\text{brake,eff}}}, \qquad v_{\text{lim}}(d_{\text{cl}}) = \sqrt{2\,(0.667\,a_{\text{brake,eff}})\,\max\!\left(0,\; d_{\text{cl}} - m_{\text{wall}} - p_{\text{pad}}\right)}
+d_{\text{safe}}(v) = m_{\text{wall}} + \frac{v^2}{2\,a_{\text{brake,eff}}}
+```
+
+```math
+v_{\text{lim}}(d_{\text{cl}}) = \sqrt{2\,(0.667\,a_{\text{brake,eff}})\,\max\!\left(0,\; d_{\text{cl}} - m_{\text{wall}} - p_{\text{pad}}\right)}
 ```
 
    tự động giảm gia tốc phanh $a_{\text{brake,eff}}$ trên sàn trơn, chiếu nghiệm đóng `O(1)` (không dùng QP solver, `< 0.02 ms/step`, `0/104 OOB`).
@@ -109,7 +117,7 @@ Tái lập hoàn toàn bằng `python scripts/eval_benchmarks_and_ablation.py`. 
 
 > **Kiểm chứng kép 2 bộ seed (`0/104 OOB`):** Trên tập seed độc lập `base_seed=2026` (52 kịch bản Stress), `anyAGV v0.3.0` đạt **`0.0211 L` tổng 13 quỹ đạo**, **`0.0198 L` Unseen Zero-Shot**, **`0.056 rad` góc đầu**, và **`0.0153–0.0160 L`** trên Stage-1 Nominal. Trên `seed=3000`, `12/13` quỹ đạo liên tục đạt **`0.0129–0.0363 L`** (**`4.0×–5.8×`** tốt hơn bộ điều khiển kinh điển mạnh nhất), chỉ có 1 tập `17 cm open_point_to_point` đậu tĩnh trên dốc xuôi `3.3°` kéo trung bình cột `open_point_to_point`.
 
-### 2. Nghiên cứu Triệt tiêu (Ablation Study — Buckingham-$\Pi$ + RMA & 4 Tầng Enhancer)
+### 2. Nghiên cứu Triệt tiêu (Ablation Study — Buckingham-Π + RMA & 4 Tầng Enhancer)
 
 ![Biểu đồ Ablation Khoa học](assets/ablation_study_summary.png)
 
@@ -119,11 +127,11 @@ Tái lập bằng `scripts/train_ablation_baselines.py`:
 | Biến thể | Tổng 13 `cte/L` | Seen 10 | Unseen 3 | `17 cm` | `40 cm` | `70 cm` | **`1.0 m` [0-shot]** | Góc đầu | `OOB` |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | **Base Law** (`v0.3.0` VisDOB + IntCTE) | `0.0883` | `0.0902` | `0.0813` | `0.1061` | `0.0786` | `0.0839` | `0.0817` | `0.116` | `0/52` |
-| **No-RMA (Thuần Buckingham-$\Pi$)** *(tắt 72D history)* | `0.0426` | `0.0434` | `0.0402` | **`0.0518`** | `0.0487` | `0.0381` | `0.0277` | `0.090` | `0/52` |
+| **No-RMA (Thuần Buckingham-Π)** *(tắt 72D history)* | `0.0426` | `0.0434` | `0.0402` | **`0.0518`** | `0.0487` | `0.0381` | `0.0277` | `0.090` | `0/52` |
 | **No-Buckingham (RMA tọa độ thô)** *(m, m/s, rad/s)* | `0.0526` | `0.0537` | `0.0490` | `0.0792` | `0.0422` | `0.0309` | `0.0455` | `0.100` | `0/52` |
 | **`anyAGV v0.3.0` Full** (`Buck-Pi + RMA 1D-CNN`) | **`0.0352`** | **`0.0376`** | **`0.0254`** | `0.0574` | **`0.0311`** | **`0.0201`** | **`0.0170`** (`17.0 mm`) | **`0.063`** | **`0/52`** |
 
-- **Kết luận khoa học:** Kết hợp Buckingham-$\Pi$ với 1D-CNN RMA đạt **`0.0170 L` (`17.0 mm`)** zero-shot trên AGV `1.0 m` (`160 kg`, tốt hơn **2.7×** so với `No-Buckingham` `0.0455 L` và **1.6×** so với `No-RMA` `0.0277 L`) và kéo sai số 3 quỹ đạo mới chưa thấy về **`0.0254 L`** (`seed=3000`) / **`0.0198 L`** (`seed=2026`).
+- **Kết luận khoa học:** Kết hợp Buckingham-Π với 1D-CNN RMA đạt **`0.0170 L` (`17.0 mm`)** zero-shot trên AGV `1.0 m` (`160 kg`, tốt hơn **2.7×** so với `No-Buckingham` `0.0455 L` và **1.6×** so với `No-RMA` `0.0277 L`) và kéo sai số 3 quỹ đạo mới chưa thấy về **`0.0254 L`** (`seed=3000`) / **`0.0198 L`** (`seed=2026`).
 
 #### B. Ablation 4 Tầng Parallel Enhancer (trên nền `anyAGV v0.3.0`, 15 s Stress)
 

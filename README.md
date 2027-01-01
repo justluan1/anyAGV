@@ -8,7 +8,7 @@
 > **Core Question:** *How do you deploy a single `339 KB` control policy from a `1 kg` (`17 cm`) mini-robot to a `160 kg` (`1.0 m`) industrial AGV zero-shot — without retraining, manual PID tuning, or losing safety?*
 
 **Scale-Invariant Physics-Informed Residual RL & Aegis Safety-Shielded Control for Any Differential-Drive AGV.**  
-Generalized multi-scale successor to [SafeServo](https://github.com/justluan1/SafeServo) (`v3.0`, formerly `mobile_robot_tracking_rl`), replacing fixed single-robot parameters with a **Buckingham-$\Pi$ dimensionless control & RL architecture** so a **single `339 KB` ONNX policy** runs plug-and-play from **`17 cm` (`1 kg`) mini-robots up to `1.0 m` (`160 kg`) industrial AGVs** (zero-shot scale extrapolation) across **13 trajectory families (including 3 completely unseen zero-shot shapes)** under floor slip, sudden mid-run payload jumps, `4°` slopes, and `150–300 ms` sensor blackouts—with **`0/104 OOB`** across two independent stress-seed suites (`base_seed=2026` & `3000`).
+Generalized multi-scale successor to [SafeServo](https://github.com/justluan1/SafeServo) (`v3.0`, formerly `mobile_robot_tracking_rl`), replacing fixed single-robot parameters with a **Buckingham-Π dimensionless control & RL architecture** so a **single `339 KB` ONNX policy** runs plug-and-play from **`17 cm` (`1 kg`) mini-robots up to `1.0 m` (`160 kg`) industrial AGVs** (zero-shot scale extrapolation) across **13 trajectory families (including 3 completely unseen zero-shot shapes)** under floor slip, sudden mid-run payload jumps, `4°` slopes, and `150–300 ms` sensor blackouts—with **`0/104 OOB`** across two independent stress-seed suites (`base_seed=2026` & `3000`).
 
 ![anyAGV Stage-2 4-Size Demo](assets/anyagv_stage2_demo.gif)
 
@@ -17,7 +17,7 @@ Generalized multi-scale successor to [SafeServo](https://github.com/justluan1/Sa
 ## What Is New in `v0.3.0` (Visual-Inertial Slip DOB, Multi-Scale Slip Reward & Publication Figures)
 
 1. **Visual-Inertial Slip DOB & Bounded Integral CTE ([physics_base.py](anyagv/control/physics_base.py)):**
-   - Fused spike-rejected visual angular velocity `d(θ_obs)/dt` into the Buckingham-$\Pi$ delay-matched DOB (100% zero privileged data), exposing encoder-blind tire slip understeer and cutting pure **Base Law** error by **`-33.6%`** (`0.1330 L → 0.0883 L`, beating `Adaptive SMC` `0.1138 L` before RL even engages).
+   - Fused spike-rejected visual angular velocity `d(θ_obs)/dt` into the Buckingham-Π delay-matched DOB (100% zero privileged data), exposing encoder-blind tire slip understeer and cutting pure **Base Law** error by **`-33.6%`** (`0.1330 L → 0.0883 L`, beating `Adaptive SMC` `0.1138 L` before RL even engages).
    - Added bounded conditional anti-windup integral CTE (`ki_ey`) and decoupled terminal reverse hill-hold (`dist_fade`) from RL residual fade (`min(dist_goal, s_rem)`).
 2. **Ground-Frame Slip-Aware Reward & Startup Consistency ([universal_env.py](anyagv/envs/universal_env.py), [onnx_controller.py](anyagv/control/onnx_controller.py)):**
    - Replaced kinematic wheel-speed matching `(v_l, v_r)` (which penalized RL for compensating lateral tire slip) with ground-frame `(v_long, w_true)` matching, multi-scale precision MM2M kernels (`σ = 0.020 / 0.065 L`), and dual-scale heading alignment (`σ_θ = 0.085 rad`).
@@ -60,7 +60,11 @@ L = L_{\text{track}}, \quad V = v_{\max}, \quad T_c = \frac{L}{V}, \quad \Omega 
 2. **Visual-Inertial Delay-Matched Slip DOB (`physics_base.py`):**
 
 ```math
-\omega_{\text{meas}} = (1 - \beta)\,\omega_{\text{odom}} + \beta\,\omega_{\text{cam,LPF}}, \qquad \hat{d}_\omega \leftarrow \mathrm{clip}\!\left(\hat{d}_\omega + \gamma_{\text{dob}}\big(k_{\text{dob}}(\omega_{\text{meas}} - \hat{\omega}_{\text{nom}}) - \hat{d}_\omega\big),\; \pm 0.28\,\Omega\right)
+\omega_{\text{meas}} = (1 - \beta)\,\omega_{\text{odom}} + \beta\,\omega_{\text{cam,LPF}}
+```
+
+```math
+\hat{d}_\omega \leftarrow \mathrm{clip}\!\left(\hat{d}_\omega + \gamma_{\text{dob}}\big(k_{\text{dob}}(\omega_{\text{meas}} - \hat{\omega}_{\text{nom}}) - \hat{d}_\omega\big),\; \pm 0.28\,\Omega\right)
 ```
 
    Fuses spike-rejected visual heading rate $\omega_{\text{cam}} = \mathrm{wrap}(\Delta\theta_{\text{obs}})/\Delta t$ with encoder rates to expose encoder-blind tire slip understeer (zero privileged inputs).
@@ -68,7 +72,11 @@ L = L_{\text{track}}, \quad V = v_{\max}, \quad T_c = \frac{L}{V}, \quad \Omega 
 3. **Aegis Analytical Braking-Cone CBF (`aegis_cbf.py`):**
 
 ```math
-d_{\text{safe}}(v) = m_{\text{wall}} + \frac{v^2}{2\,a_{\text{brake,eff}}}, \qquad v_{\text{lim}}(d_{\text{cl}}) = \sqrt{2\,(0.667\,a_{\text{brake,eff}})\,\max\!\left(0,\; d_{\text{cl}} - m_{\text{wall}} - p_{\text{pad}}\right)}
+d_{\text{safe}}(v) = m_{\text{wall}} + \frac{v^2}{2\,a_{\text{brake,eff}}}
+```
+
+```math
+v_{\text{lim}}(d_{\text{cl}}) = \sqrt{2\,(0.667\,a_{\text{brake,eff}})\,\max\!\left(0,\; d_{\text{cl}} - m_{\text{wall}} - p_{\text{pad}}\right)}
 ```
 
    with slip-derated deceleration $a_{\text{brake,eff}}$ and `O(1)` closed-form projection (no QP solver, `< 0.02 ms/step`, `0/104 OOB`).
@@ -109,7 +117,7 @@ Reproducible via `python scripts/eval_benchmarks_and_ablation.py`. Every control
 
 > **Dual-Seed Verification (`0/104 OOB`):** On the held-out `base_seed=2026` suite (52 Stress episodes), `anyAGV v0.3.0` achieves **`0.0211 L` All-13**, **`0.0198 L` Unseen Zero-Shot**, **`0.056 rad` Heading RMSE**, and **`0.0153–0.0160 L`** on Stage-1 Nominal. Across `seed=3000`, `12/13` continuous trajectories achieve **`0.0129–0.0363 L`** (**`4.0×–5.8×`** lower than the best classical controller), with one `17 cm` `open_point_to_point` downhill-ramp episode (`3.3°`) dominating the `open_point_to_point` mean.
 
-### 2. Scientific Ablation Study (Buckingham-$\Pi$ + RMA Synergy & 4-Layer Enhancer)
+### 2. Scientific Ablation Study (Buckingham-Π + RMA Synergy & 4-Layer Enhancer)
 
 ![Scientific Ablation Study](assets/ablation_study_summary.png)
 
@@ -119,11 +127,11 @@ Both ablation baselines are trained end-to-end on the same Stage-1 + Stage-2 mul
 | Variant | All-13 `cte/L` | Seen-10 `cte/L` | Unseen-3 `cte/L` | `17 cm` | `40 cm` | `70 cm` | **`1.0 m` [0-shot]** | Heading | `OOB` |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | **Base Law** (`v0.3.0` VisDOB + IntCTE) | `0.0883` | `0.0902` | `0.0813` | `0.1061` | `0.0786` | `0.0839` | `0.0817` | `0.116` | `0/52` |
-| **No-RMA (Pure Buckingham-$\Pi$)** *(72D history zeroed)* | `0.0426` | `0.0434` | `0.0402` | **`0.0518`** | `0.0487` | `0.0381` | `0.0277` | `0.090` | `0/52` |
+| **No-RMA (Pure Buckingham-Π)** *(72D history zeroed)* | `0.0426` | `0.0434` | `0.0402` | **`0.0518`** | `0.0487` | `0.0381` | `0.0277` | `0.090` | `0/52` |
 | **No-Buckingham (Raw Units RMA)** *(m, m/s, rad/s)* | `0.0526` | `0.0537` | `0.0490` | `0.0792` | `0.0422` | `0.0309` | `0.0455` | `0.100` | `0/52` |
 | **`anyAGV v0.3.0` Full** (`Buck-Pi + RMA 1D-CNN`) | **`0.0352`** | **`0.0376`** | **`0.0254`** | `0.0574` | **`0.0311`** | **`0.0201`** | **`0.0170`** (`17.0 mm`) | **`0.063`** | **`0/52`** |
 
-- **Key Takeaway:** Combining Buckingham-$\Pi$ dimensionless scaling with 1D-CNN RMA achieves **`0.0170 L` (`17.0 mm`)** zero-shot on a `160 kg` `1.0 m` AGV (**2.7× better** than `No-Buckingham` `0.0455 L` and **1.6× better** than `No-RMA` `0.0277 L`) and cuts Unseen-3 zero-shot shape error to **`0.0254 L`** (`seed=3000`) / **`0.0198 L`** (`seed=2026`).
+- **Key Takeaway:** Combining Buckingham-Π dimensionless scaling with 1D-CNN RMA achieves **`0.0170 L` (`17.0 mm`)** zero-shot on a `160 kg` `1.0 m` AGV (**2.7× better** than `No-Buckingham` `0.0455 L` and **1.6× better** than `No-RMA` `0.0277 L`) and cuts Unseen-3 zero-shot shape error to **`0.0254 L`** (`seed=3000`) / **`0.0198 L`** (`seed=2026`).
 
 #### B. Modular 4-Layer Parallel Enhancer Ablation (on `anyAGV v0.3.0`, 15 s Stress Episodes)
 
