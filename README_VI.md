@@ -6,7 +6,7 @@
 > Ngôn ngữ: [English](README.md) | **Tiếng Việt**
 
 **Lõi Điều khiển Residual RL Vật lý Bất biến Tỷ lệ & Lá chắn An toàn Aegis CBF cho Mọi AGV Dẫn động Vi sai.**  
-Phiên bản kế nhiệm tổng quát hóa từ [mobile_robot_tracking_rl](https://github.com/justluan1/mobile_robot_tracking_rl) (`v3.0`), thay thế toàn bộ hằng số gắn cứng của một robot đơn lẻ bằng **kiến trúc điều khiển & RL không thứ nguyên theo định lý Buckingham-$\Pi$**, cho phép **1 file ONNX duy nhất (`339 KB`)** chạy xuyên dải từ **mini-robot `17 cm` (`1 kg`) tới AGV công nghiệp `1.0 m` (`160 kg`, ngoại suy zero-shot)** trên **13 họ quỹ đạo (gồm 3 họ chưa từng thấy khi train)** dưới điều kiện sàn trơn, nhảy tải đột ngột, dốc `4°` và mất định vị `150–300 ms` — giữ **`0/104 OOB`** trên cả 2 bộ seed Stress độc lập (`base_seed=2026` & `3000`).
+Phiên bản kế nhiệm tổng quát hóa từ [SafeServo](https://github.com/justluan1/SafeServo) (`v3.0`, trước đây là `mobile_robot_tracking_rl`), thay thế toàn bộ hằng số gắn cứng của một robot đơn lẻ bằng **kiến trúc điều khiển & RL không thứ nguyên theo định lý Buckingham-$\Pi$**, cho phép **1 file ONNX duy nhất (`339 KB`)** chạy xuyên dải từ **mini-robot `17 cm` (`1 kg`) tới AGV công nghiệp `1.0 m` (`160 kg`, ngoại suy zero-shot)** trên **13 họ quỹ đạo (gồm 3 họ chưa từng thấy khi train)** dưới điều kiện sàn trơn, nhảy tải đột ngột, dốc `4°` và mất định vị `150–300 ms` — giữ **`0/104 OOB`** trên cả 2 bộ seed Stress độc lập (`base_seed=2026` & `3000`).
 
 ![Demo 4 cỡ xe Stage-2](assets/anyagv_stage2_demo.gif)
 

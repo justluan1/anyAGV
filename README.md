@@ -6,7 +6,7 @@
 > Language: **English** | [Tiếng Việt](README_VI.md)
 
 **Scale-Invariant Physics-Informed Residual RL & Aegis Safety-Shielded Control for Any Differential-Drive AGV.**  
-Generalized multi-scale successor to [mobile_robot_tracking_rl](https://github.com/justluan1/mobile_robot_tracking_rl) (`v3.0`), replacing fixed single-robot parameters with a **Buckingham-$\Pi$ dimensionless control & RL architecture** so a **single `339 KB` ONNX policy** runs plug-and-play from **`17 cm` (`1 kg`) mini-robots up to `1.0 m` (`160 kg`) industrial AGVs** (zero-shot scale extrapolation) across **13 trajectory families (including 3 completely unseen zero-shot shapes)** under floor slip, sudden mid-run payload jumps, `4°` slopes, and `150–300 ms` sensor blackouts—with **`0/104 OOB`** across two independent stress-seed suites (`base_seed=2026` & `3000`).
+Generalized multi-scale successor to [SafeServo](https://github.com/justluan1/SafeServo) (`v3.0`, formerly `mobile_robot_tracking_rl`), replacing fixed single-robot parameters with a **Buckingham-$\Pi$ dimensionless control & RL architecture** so a **single `339 KB` ONNX policy** runs plug-and-play from **`17 cm` (`1 kg`) mini-robots up to `1.0 m` (`160 kg`) industrial AGVs** (zero-shot scale extrapolation) across **13 trajectory families (including 3 completely unseen zero-shot shapes)** under floor slip, sudden mid-run payload jumps, `4°` slopes, and `150–300 ms` sensor blackouts—with **`0/104 OOB`** across two independent stress-seed suites (`base_seed=2026` & `3000`).
 
 ![anyAGV Stage-2 4-Size Demo](assets/anyagv_stage2_demo.gif)
 

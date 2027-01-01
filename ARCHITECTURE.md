@@ -1,8 +1,8 @@
-# anyAGV — Master Technical Architecture & Multi-Agent Blueprint
+# anyAGV — Master Technical Architecture & Reference Blueprint (`v0.3.0`)
 
-> **Status:** Active Implementation (Phase 0–1 Core + Pre-Training Pipeline)
-> **Lineage / Predecessor:** Generalized successor to [mobile_robot_tracking_rl](https://github.com/justluan1/mobile_robot_tracking_rl) (`v3.0`)
-> **Target:** Scale-invariant, plug-and-play, safety-shielded trajectory tracking for **any differential-drive AGV** (from `0.4 kg` mini-robots to `80+ kg` industrial AGVs), capable of handling **multi-size geometries, dynamic payload shifts, diverse floor friction/slip, and zero manual PID tuning**.
+> **Status:** Released (`v0.3.0` — Phases 0–4 verified: `31/31 pytest`, `0/104 OOB` dual-seed stress, `17.83 kHz` single-thread ONNX, `4/4` GitHub Actions CI green)
+> **Lineage / Predecessor:** Generalized successor to [SafeServo](https://github.com/justluan1/SafeServo) (`v3.0`, formerly `mobile_robot_tracking_rl`)
+> **Target:** Scale-invariant, plug-and-play, safety-shielded trajectory tracking for **any differential-drive AGV** (from `17 cm` / `1 kg` mini-robots to `1.0 m` / `160 kg` industrial AGVs), capable of handling **multi-size geometries, dynamic payload shifts, diverse floor friction/slip, `4°` slopes, `150–300 ms` sensor blackouts, and zero manual PID tuning**.
 
 ---
 
@@ -23,8 +23,8 @@ When an agent starts implementing `anyAGV`, understand these four non-negotiable
    - A single-frame observation cannot distinguish an unloaded AGV on high-grip concrete from a heavily loaded AGV on slippery tile.
    - `anyAGV` uses **Asymmetric Actor-Critic PPO**: the Critic receives privileged true physics (`mass`, `inertia`, `motor_lag_s`, `lat_slip`, `deadzone`), while the deployed Actor observes a **dimensionless current state + short temporal history window (`K = 12` steps = `0.6 s` @ `20 Hz`)** compressed into a latent context vector `z_t` (Rapid Motor Adaptation paradigm).
 
-4. **Strict Preservation of Hard-Won Invariants from `mobile_robot_tracking_rl`:**
-   - Reuse the proven `AKF`, `Windowed Spatial Projection`, `Time-Warped Reference Clock`, `Midpoint Backstepping + dκ/ds FF + DOB`, `Predictive Cone CBF`, and `ParallelControlEnhancer`.
+4. **Strict Preservation of Hard-Won Invariants from [SafeServo](https://github.com/justluan1/SafeServo):**
+   - Reuse and upgrade the proven `AKF`, `Windowed Spatial Projection`, `Midpoint Backstepping + dκ/ds FF + DOB`, `Predictive Cone CBF`, and `ParallelControlEnhancer` (upgraded in `v0.2.0`–`v0.3.0` to **direct spatial arc-length anchoring `query_at_s(s*)`**, **Visual-Inertial Slip DOB** using spike-rejected `d(θ_obs)/dt`, **bounded conditional integral CTE**, and **decoupled downhill hill-hold docking**).
    - **Never** hardcode mini-robot constants (`0.0855`, `0.50`, `2.50`) inside the core controller or obs builder.
 
 ---
@@ -126,7 +126,7 @@ flowchart TB
    - An inner disturbance observer compensates battery voltage sag (`85%–100%`) and rolling resistance changes (e.g., tile → carpet).
 
 ### 3.2 Layer 1 — Scale-Aware State Estimation, Projection & Speed Governor
-*Inherited and generalized from `mobile_robot_tracking_rl/models/physics_residual_core.py`.*
+*Generalized from [SafeServo](https://github.com/justluan1/SafeServo) (`models/physics_residual_core.py`) and upgraded in `v0.2.0`–`v0.3.0`.*
 
 - **`AKF`:** Process & measurement covariances scale with `(v_max, w_max, sensor_noise_m)`. Heading unwrapping rejects single-tick optical/IMU spikes (`|Δθ| > 6°` when incompatible with `w * dt`).
 - **`Windowed Spatial Projection`:** Searches local window `±0.5 * v_max * dt_window` around `s_prev` (expanded monotonically during `cam_stale`), strictly preventing phase-jump shortcuts on figure-eight (`Eight`) or self-intersecting crossings.
@@ -142,14 +142,14 @@ Replaces fixed gains (`kx=2.0, ky=14.0`) with **time-constant normalized gains**
 - Base linear & angular control:
   $$v_{\text{base}} = \text{clip}\!\left(v_{\text{gov}} \cos(e_\theta) + k_x \, e_x,\; v_{\min},\; v_{\max}\right)$$
   $$\omega_{\text{base}} = \text{clip}\!\left(\omega_{\text{ff}} + \dot{\kappa}\text{-FF} + k_y \, v_{\text{gov}} \, e_y \frac{\sin(e_\theta)}{e_\theta} + k_\theta \sin(e_\theta) + \hat{d}_\omega,\; -w_{\text{lim}}(v),\; +w_{\text{lim}}(v)\right)$$
-  where gains scale cleanly as $k_x \propto \frac{1}{T_c}$, $k_y \propto \frac{1}{L^2}$ (normalized to dimensionless damping $\zeta \in [0.7, 1.0]$), and **Delay-Matched DOB** estimates $\hat{d}_\omega$ using delayed command history matching `(cam_delay + inner_lag)`.
+  where gains scale cleanly as $k_x \propto \frac{1}{T_c}$, $k_y \propto \frac{1}{L^2}$ (normalized to dimensionless damping $\zeta \in [0.7, 1.0]$), and **Visual-Inertial Delay-Matched DOB (`v0.3.0`)** fuses spike-rejected visual angular velocity `d(θ_obs)/dt` with encoder rates against delayed command history (warm-held during the first 2 ticks) to expose encoder-blind tire slip understeer—cutting pure Base Law error by `-33.6%` (`0.1330 L → 0.0883 L`). Conditional anti-windup **bounded integral CTE (`ki_ey`)** removes persistent slope/asymmetry offsets.
 
 ### 3.4 Layer 3 — History-Conditioned Scale-Invariant Residual RL (RMA + Asymmetric PPO)
 
 #### A. Actor Observation Vector (Completely Dimensionless)
 The Actor network receives two concatenated blocks (before fused `VecNormalize` stats inside ONNX):
 
-1. **Current Dimensionless State Block (`~40D`):**
+1. **Current Dimensionless State Block (`44D`, Actor total `116D`, Critic total `144D`):**
    - Body-frame normalized pose error: `[ex/L, ey/L, cos(e_θ), sin(e_θ)]`
    - Normalized integral cross-track error: `integral_ey / L`
    - Normalized vehicle velocities & previous executed commands: `[v_obs/V, w_obs/Ω, v_prev/V, w_prev/Ω]`
@@ -179,7 +179,7 @@ Rather than a rigid `20%` (`±0.12 m/s, ±0.60 rad/s`) cap:
   - Tight corners / high transient error ($|\tilde{\kappa}| \ge 0.8$): expanded authority ($\alpha_v \approx 0.35, \alpha_\omega \approx 0.40$) so RL can overcome severe understeer, heavy payload inertia, or tight $R < L/2$ apexes without fighting Base Law.
 
 ### 3.5 Layer 4 — Zero-Training Parallel Control Enhancer
-*Directly ported from `mobile_robot_tracking_rl/models/parallel_enhancer.py` and upgraded to scale with `(L, V, Ω)`:*
+*Directly ported from [SafeServo](https://github.com/justluan1/SafeServo) (`models/parallel_enhancer.py`) and upgraded to scale with `(L, V, Ω)`:*
 
 **Mandatory Execution Order (Never Reorder!):**
 1. **`SpatialILC`** (`s/L`-indexed bins, only for `closed=True` trajectories):
@@ -218,22 +218,22 @@ To prevent the policy from overfitting to one vehicle size, PPO MUST sample acro
 | Wheel Asymmetry | `-0.10` | `+0.10` | Fixed per episode |
 | Camera/Loc Delay (`delay / T_c`) | `0.05` | `0.35` + `250 ms` blackouts | Stochastic packet drops |
 
-**Key Simulation Upgrade Required (`UnifiedMultiScaleEnv`):**
-In `mobile_robot_tracking_env.py`, `_DiscreteWheelPlant` modeled a fixed 2nd-order DC motor for `0.4 kg`. In `anyAGV`, generalize the plant to a **parameterized 2nd-order electromechanical + lateral-tire-slip bicycle/diff-drive dynamic model** (incorporating mass $m$, yaw inertia $I_z$, cornering stiffness $C_\alpha$, motor time constant $\tau_m$, torque saturation, Coulomb stiction, and asymmetric drag), while maintaining exact numerical parity with `Mobile_Robot_1` when loaded with the mini-robot preset!
+**Key Simulation Upgrade (`UniversalEnv`):**
+In [SafeServo](https://github.com/justluan1/SafeServo), `_DiscreteWheelPlant` modeled a fixed 2nd-order DC motor for a single mini-robot. In `anyAGV`, `diffdrive_dynamics.py` generalizes the plant to a **parameterized 2nd-order electromechanical + lateral-tire-slip diff-drive dynamic model** (incorporating mass $m$, decoupled yaw inertia $I_z$, shifted CoM, floor slope grade, motor time constant $\tau_m$, torque/current saturation, Coulomb stiction, and asymmetric drag), while maintaining exact numerical parity with the mini-robot preset!
 
 ---
 
 ## 5. Reward Shaping & Training Playbook (Lessons Learned)
 
-Preserve every proven breakthrough from `mobile_robot_tracking_rl` (`v1.0 -> v2.0 MM2M -> v3_zc`):
+Preserve every proven breakthrough from [SafeServo](https://github.com/justluan1/SafeServo) (`v1.0 -> v2.0 MM2M -> v3.0`) and add `anyAGV v0.3.0` findings:
 
 1. **Bounded / Zero-Ceiling Cost Shaping vs Pointwise Minimax (`MM2M`):**
    - Avoid unbounded positive survival bonuses that cause reward inflation and distort critic Q-values.
    - Use negative exponential/Huber tracking penalties + **pointwise worst-case penalty** on peak cross-track error (`P95` / `Max` focus), keeping gradient sensitivity even near zero (`wheel_ec_floor` + `w_track_wide`).
 2. **Anti-Corner-Cutting Multiplier:**
    - Penalize inward cutting ($e_c \cdot \tilde{\kappa} < 0$) at `1.8×` to prevent RL from cheating trajectories by slicing corners.
-3. **Feasible Wheel-Graph Tracking (`r_wheel`):**
-   - Anchor RL actions to the curvature-governed feasible `(v_L_ref, v_R_ref)` trajectory so both wheels behave smoothly and realistically.
+3. **Ground-Frame Velocity & Yaw-Rate Matching (`v0.3.0`):**
+   - Replaced kinematic wheel-speed matching `(v_L, v_R)` (which penalized compensating lateral tire slip) with ground-frame `(v_long, w_true)` matching plus multi-scale precision MM2M kernels (`σ = 0.020 / 0.065 L`) and dual-scale heading alignment (`σ_θ = 0.085 rad`).
 4. **Action Smoothness (`du` penalty) + Velocity-Aware Regularization:**
    - Penalize `(Δu_res)` rates so heavy AGVs don't suffer gearbox chatter.
 5. **Curriculum Staging:**
@@ -260,41 +260,47 @@ Because multi-size, multi-payload Domain Randomization requires **50M–100M+ ti
 
 ---
 
-## 7. Proposed Repository Layout (`anyAGV/`)
+## 7. Current Repository Layout (`anyAGV v0.3.0`)
 
 ```text
 anyAGV/
-├── ARCHITECTURE.md               # This master blueprint
-├── README.md
-├── pyproject.toml
-├── .github/workflows/ci.yml
-├── aegis_core/                   # Optional Rust (PyO3) or C++ (pybind11) fast physics + AKF + CBF kernel
+├── ARCHITECTURE.md               # This technical blueprint
+├── CITATION.cff                  # Academic citation metadata (v0.3.0)
+├── LICENSE                       # MIT License
+├── README.md / README_VI.md      # Bilingual docs synced to v0.3.0
+├── pyproject.toml                # Package & pytest config (v0.3.0)
+├── requirements.txt              # Core Python dependencies (incl. onnx>=1.15.0)
+├── .github/workflows/ci.yml      # Multi-OS CI (lint/hygiene, pytest matrix, 4-size ONNX smoke)
+├── assets/                       # 220-dpi MATLAB/IEEE posters, Pareto, ablation, heatmap & demo GIF
 ├── configs/
-│   ├── robots/                   # Ready-made presets: mini_robot_17cm.yaml, agv_40cm.yaml, heavy_70cm.yaml
-│   └── train_universal.yaml      # Multi-size Domain Randomization + Curriculum config
+│   ├── robots/                   # Presets: mini_robot_17cm.yaml, agv_40cm.yaml, heavy_70cm.yaml
+│   └── train_universal.yaml      # 3-stage multi-size Domain Randomization curriculum
 ├── anyagv/
-│   ├── robot_spec.py             # RobotSpec dataclass & dimensionless scaling utilities
-│   ├── trajectories.py           # Analytical + procedural curves parameterized by workspace scale
+│   ├── robot_spec.py             # RobotSpec dataclass & Buckingham-Pi scaling utilities
+│   ├── trajectories.py           # 13 analytical + procedural trajectory families (10 seen / 3 unseen)
 │   ├── envs/
-│   │   ├── diffdrive_dynamics.py # Mass, inertia, lag, lateral slip, deadzone plant
-│   │   └── universal_env.py      # Gym env with dimensionless obs + RMA history + privileged critic
+│   │   ├── diffdrive_dynamics.py # Mass, inertia, CoM, slope, lag, slip, deadzone plant
+│   │   └── universal_env.py      # Gym env (116D zero-leak Actor / 144D privileged Critic)
 │   ├── control/
-│   │   ├── physics_base.py       # Scale-invariant Midpoint Backstepping + dκ/ds + DOB
+│   │   ├── physics_base.py       # Spatially-anchored Backstepping + VisDOB + IntCTE + hill-hold
+│   │   ├── classical_baselines.py# Scale-invariant Kanayama, Backstepping, Adaptive SMC, NMPC (H=8)
 │   │   ├── parallel_enhancer.py  # Scale-normalized 4-layer zero-training enhancer
-│   │   ├── aegis_cbf.py          # Scale-aware Predictive Cone CBF safety shield
-│   │   └── onnx_controller.py    # Unified 20 Hz runtime wrapper (stateless/ring-buffer ONNX)
+│   │   ├── aegis_cbf.py          # Scale-aware Predictive Cone CBF + 2nd-order jerk limiter
+│   │   └── onnx_controller.py    # Unified 20 Hz runtime wrapper (warm-start history + ONNX)
 │   ├── hardware/
-│   │   ├── auto_id.py            # 3-5s startup Auto-ID + adaptive inner-loop gain synthesizer
-│   │   └── bridges/              # Serial (ESP32 STARTVW), UDP, ROS 2 cmd_vel adapters
+│   │   └── auto_id.py            # 3-5s startup Auto-ID + IMC adaptive wheel PI+FF controller
 │   └── training/
-│       ├── rma_policy.py         # Asymmetric Actor (w/ Temporal History Encoder) + Privileged Critic
-│       ├── train_ppo.py
-│       └── export_onnx.py
+│       ├── rma_policy.py         # Asymmetric Actor (1D-CNN HistoryEncoder) + Privileged Critic
+│       ├── train_ppo.py          # Checkpoint-gated curriculum PPO trainer w/ auto-abort
+│       ├── eval_stage1.py        # 4-size / 13-trajectory deterministic evaluator
+│       └── export_onnx.py        # Fused VecNormalize + 1D-CNN + Actor ONNX exporter & parity check
+├── models/                       # Released 339.1 KB ONNX weights & model card (README_MODELS.md)
 ├── scripts/
-│   ├── eval_scale_invariance.py  # Cross-size matrix benchmark (0.15m -> 0.80m AGVs)
-│   ├── eval_payload_and_slip.py  # Mid-run payload jump & low-friction floor stress tests
-│   └── render_comparisons.py
-└── tests/                        # Unit, scale-invariance, CBF, parity, and mock-hardware tests
+│   ├── train_ablation_baselines.py    # Real trained Gap-1 ablations (No-RMA / No-Buckingham)
+│   ├── eval_benchmarks_and_ablation.py# 13x4 classical + ablation benchmark runner
+│   ├── plot_publication_figures.py    # 220-dpi MATLAB/Simulink/IEEE publication figure suite
+│   └── render_stage2_videos.py        # 2x2 MP4/GIF & 4x4 poster renderer
+└── tests/                        # 31 pytest tests (Gate 0-3, Sim-to-Real audits, spatial sync, ONNX parity)
 ```
 
 ---
@@ -305,7 +311,7 @@ Agents executing this project MUST progress sequentially and pass each gate befo
 
 - **Phase 0 — Core Specification & Pure-Math Foundation**
   - Implement `RobotSpec`, dimensionless scaling helpers, `physics_base.py`, `aegis_cbf.py`, and `parallel_enhancer.py`.
-  - **Gate 0:** Verify exact regression parity when instantiated with `mini_robot_17cm.yaml` vs `../mobile_robot_tracking_rl` Base Law (`< 1e-4`), and verify mathematical **Scale-Invariance Test** (scaling `L`, `v_max`, and trajectory by `3.0×` yields identical normalized actions without RL!).
+  - **Gate 0 (`PASS`):** Verify exact regression parity when instantiated with `mini_robot_17cm.yaml` vs [SafeServo](https://github.com/justluan1/SafeServo) Base Law (`< 1e-4`), and verify mathematical **Scale-Invariance Test** (scaling `L`, `v_max`, and trajectory by `3.0×` yields identical normalized actions without RL!).
 
 - **Phase 1 — Multi-Size & Dynamic Payload Simulation Environment**
   - Implement `diffdrive_dynamics.py` (mass/inertia/lateral-slip/deadzone) and `universal_env.py` with `K=12` temporal history buffer + privileged critic obs.
@@ -319,8 +325,8 @@ Agents executing this project MUST progress sequentially and pass each gate befo
   - Implement `auto_id.py` (deadzone/gain/lag estimation + IMC PI tuning) and hardware bridges (`Serial STARTVW`, `UDP`, `ROS 2 /cmd_vel` + `/odom`).
   - **Gate 3:** Simulated unknown motors (gain varied `4×`, lag `3×`, deadzone `0–15%`) auto-calibrated within `5 s` in closed loop without manual tuning and with zero oscillation.
 
-- **Phase 4 — Cross-Size Stress Benchmark & Open-Source Packaging**
-  - Run full matrix benchmark (`Base Law` vs `Classic NMPC/Kanayama` vs `AegisDrive`), render comparison media, verify CI on Linux/Windows, finalize bilingual documentation.
+- **Phase 4 — Cross-Size Stress Benchmark & Open-Source Packaging (`v0.2.0`–`v0.3.0 PASS`)**
+  - Ran full 13-trajectory × 4-size stress benchmark (`Kanayama`, `Backstepping`, `Adaptive SMC`, `NMPC H=8`, `Base Law`, `anyAGV v0.3.0`), real trained Gap-1 ablations (`No-RMA`, `No-Buckingham`), dual-seed verification (`0/104 OOB`), 220-dpi IEEE/MATLAB visuals, green Linux/Windows CI, and bilingual docs.
 
 ---
 
