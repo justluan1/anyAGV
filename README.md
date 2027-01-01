@@ -136,15 +136,33 @@ Both ablation baselines are trained end-to-end on the same Stage-1 + Stage-2 mul
 | `+AntiStiction` *(inner-wheel deadzone lift)* | `0.0354` | `0.0379` | `0.0255` | `0.063` |
 | `Full +4L Enhancer` | `0.0356` | **`0.0373`** | `0.0288` | `0.064` |
 
-### 3. Disturbance Regime & Dual-Seed Robustness Breakdown (`104` Stress Episodes)
+### 3. Head-to-Head Disturbance Regime & Dual-Seed Benchmark (`6` Controllers × `104` Stress Episodes)
 
-![Dual-Seed Size and Disturbance Regime Breakdown](assets/fig_size_and_regime_breakdown.png)
+Reproducible via [`scripts/eval_regime_benchmark.py`](scripts/eval_regime_benchmark.py) (`~3.5 min CPU`). All 6 controllers run on identical Stage-2 Heavy Stress episodes (`13 trajs × 4 sizes × 2 seeds [2026 & 3000] = 104 eps`, `31,200` steps/controller) with identical `AegisSafetyShield`. Values report **`RMSE% L` (`P95% L`)** — lower is better.
 
-| Variant (`base_seed=2026`, `52` Stress eps) | Clean Straight | Clean Corner | Cam Blackout | Slip Patch | Payload Jump | High Delay (`100 ms`) |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| `Round 1` *(No VisDOB)* | `1.66% L` | `2.43% L` | `2.78% L` | `3.04% L` | `3.21% L` | `3.35% L` |
-| `Round 3` *(Pre-hill-hold)* | **`1.55% L`** | `2.13% L` | `2.63% L` | `2.72% L` | `2.74% L` | `2.85% L` |
-| **`anyAGV v0.3.0 Final`** *(Live)* | `1.76% L` | **`1.95% L`** | **`2.22% L`** | **`2.53% L`** | **`2.20% L`** | **`1.80% L`** |
+![Head-to-Head Disturbance Regime and Cross-Scale Benchmark](assets/fig_size_and_regime_breakdown.png)
+
+| Slice / Disturbance Regime | `Kanayama` | `Backstepping` | `Adaptive SMC` | `NMPC (H=8)` | `Base Law` | **`anyAGV v0.3.0`** | Gain vs Classical |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `Seen` (`10` trajs, `n=24,000`) | `18.07` (`37.27`) | `16.60` (`33.32`) | `11.13` (`23.44`) | `12.93` (`23.88`) | `8.81` (`18.93`) | **`3.05`** (**`4.92`**) | `3.6×–5.9×` |
+| `Unseen [0-shot]` (`3` trajs, `n=7,200`) | `14.54` (`32.25`) | `13.07` (`30.37`) | `8.76` (`18.86`) | `14.37` (`28.29`) | `7.69` (`15.64`) | **`2.27`** (**`4.52`**) | `3.9×–6.4×` |
+| `Clean Straight`* (`n≈1,285`) | `17.59` (`33.85`) | `16.32` (`38.36`) | `11.09` (`27.72`) | `14.66` (`40.82`) | `9.28` (`21.47`) | **`7.27`** (**`11.08`**) | `1.5×–2.4×` |
+| `Clean Corner` (`n≈19,149`) | `15.33` (`32.31`) | `13.77` (`28.76`) | `9.25` (`20.35`) | `10.99` (`21.31`) | `7.87` (`17.91`) | **`2.07`** (**`4.06`**) | `4.5×–7.4×` |
+| `Slip Patch` (`n=3,360`) | `22.07` (`43.20`) | `20.68` (`40.95`) | `14.86` (`28.54`) | `15.17` (`33.57`) | `11.36` (`21.98`) | **`4.49`** (**`8.28`**) | `3.3×–4.9×` |
+| `Payload Jump` (`n=6,613`) | `19.82` (`37.23`) | `18.41` (`33.68`) | `11.67` (`22.76`) | `17.47` (`38.12`) | `8.61` (`18.77`) | **`2.33`** (**`5.15`**) | **`5.0×–8.5×`** |
+| `Cam Blackout` (`150–300 ms`, `n=793`) | `17.30` (`36.77`) | `15.82` (`33.14`) | `10.81` (`23.00`) | `12.74` (`22.47`) | `9.03` (`19.04`) | **`2.93`** (**`5.02`**) | `3.7×–5.9×` |
+| `High Delay` (`≥ 100 ms`†, `n=8,400`) | `17.91` (`39.42`) | `16.40` (`37.93`) | `12.39` (`25.43`) | `11.30` (`24.43`) | `8.99` (`20.05`) | **`2.05`** (**`4.37`**) | **`5.5×–8.7×`** |
+| `17 cm` (`1 kg`, `n=7,800`) | `17.16` (`38.35`) | `15.37` (`34.49`) | `9.47` (`20.23`) | `8.12` (`14.69`) | `10.08` (`21.08`) | **`4.44`** (**`6.76`**) | `1.8×–3.9×` |
+| `40 cm` (`18 kg`, `n=7,800`) | `17.37` (`33.47`) | `15.46` (`29.99`) | `10.19` (`21.13`) | `11.21` (`22.32`) | `7.99` (`18.32`) | **`2.74`** (**`6.43`**) | `3.7×–6.3×` |
+| `70 cm` (`75 kg`, `n=7,800`) | `19.07` (`41.56`) | `17.77` (`38.91`) | `13.27` (`26.16`) | `19.34` (`46.48`) | `8.11` (`18.38`) | **`1.91`** (**`3.95`**) | **`6.9×–10.1×`** |
+| **`1.0 m` (`160 kg`) `[0-shot]`** (`n=7,800`) | `15.49` (`30.58`) | `14.65` (`28.12`) | `9.09` (`20.23`) | `11.81` (`22.40`) | `7.88` (`16.94`) | **`1.60`** (**`3.30`**) | **`5.7×–9.7×`** |
+| `seed=2026` (`52` eps, `n=15,600`) | `15.51` (`29.94`) | `14.38` (`27.98`) | `9.83` (`20.75`) | `12.73` (`23.22`) | `8.29` (`18.77`) | **`2.08`** (**`4.41`**) | `4.7×–7.5×` |
+| `seed=3000` (`52` eps, `n=15,600`) | `18.96` (`41.01`) | `17.20` (`37.40`) | `11.38` (`23.85`) | `13.80` (`26.05`) | `8.83` (`19.06`) | **`3.52`** (**`5.46`**) | `3.2×–5.4×` |
+| **`Overall` (`104` eps, `n=31,200`)** | **`17.32`** (`35.76`) | **`15.85`** (`32.39`) | **`10.63`** (`22.53`) | **`13.28`** (`25.16`) | **`8.56`** (`18.83`) | **`2.89`** (**`4.80`**) | **`3.7×–6.0×`** (`3.0×` vs Base) |
+| **Heading RMSE (`rad`) / `OOB`** | `0.129 / 0/104` | `0.097 / 0/104` | `0.147 / 0/104` | `0.128 / 0/104` | `0.123 / 0/104` | **`0.060 / 0/104`** | `1.6×–2.5×` |
+
+> **Partition & Diagnostic Notes:** `Clean Straight + Clean Corner + Slip Patch + Payload Jump + Cam Blackout = 31,200` mutually exclusive steps per controller (`n≈` reflects minor path-dependent curvature transitions across controllers); `†` `High Delay` overlaps steps where camera delay is `≥ 2` ticks (`100 ms`).  
+> `*` **Honest Outlier Note (`Clean Straight`):** The unfiltered `7.27% L` figure (`n=1,285`) is skewed by a single `seed=3000` `17 cm` `open_point_to_point` downhill-ramp episode (`172` steps at `18.96% L`); excluding `open_point_to_point`, the remaining `1,018` straight steps average **`2.36% L`**. On the unseen `1.0 m` (`160 kg`) AGV, `anyAGV v0.3.0` reaches **`1.60% L` (`16.0 mm`)** — **`9.7×`** better than `Kanayama`, **`7.4×`** better than `NMPC (H=8)`, and **`5.7×`** better than `Adaptive SMC`.
 
 ### 4. Trajectory, `x(t)/y(t)` & CTE Time Series (MATLAB / Simulink Style, `220 dpi`)
 
@@ -204,6 +222,8 @@ python -m anyagv.training.eval_stage1 --stage stage2_payload_slip_stress --all-t
 
 # 3. Reproduce Classical Controllers vs anyAGV v0.3.0 & Ablation Benchmarks (~2 min CPU)
 python scripts/eval_benchmarks_and_ablation.py --onnx models/anyagv_stage2_3m.onnx
+# 3b. Reproduce 104-episode 6-controller Disturbance Regime Master Table & Chart (~3.5 min CPU)
+python scripts/eval_regime_benchmark.py --onnx models/anyagv_stage2_3m.onnx
 # (Optional: retrain Gap-1 ablation baselines from scratch)
 python scripts/train_ablation_baselines.py --mode both --stage1-steps 400000 --stage2-steps 800000
 
