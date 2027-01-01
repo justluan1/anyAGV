@@ -316,24 +316,24 @@ class PhysicsBaseCore:
         s_star: float,
         dt: Optional[float] = None,
     ) -> Tuple[float, float, float, float, float, float]:
-        """Feasible (v_L_ref, v_R_ref) at t, t+dt, t+2*dt (6D profile normalized later by V)."""
+        """Spatially anchored feasible (v_L_ref, v_R_ref) at s*, s*+v*dt, s*+2*v*dt (6D profile)."""
         dt_use = self.dt_outer if dt is None else float(dt)
         half_l = self.spec.half_axle_m
+        L = self.spec.char_length_m
         V = self.spec.char_speed_ms
-        v_floor = 0.12 * V
 
         out = []
         s_cursor = float(s_star)
         for step_k in range(3):
-            tk = t_sec + step_k * dt_use
+            near_open_goal = (not traj.closed) and ((traj.total_length - s_cursor) < 1.25 * L)
+            v_floor = 0.0 if near_open_goal else (0.12 * V)
+            _, _, _, vr, _, kap, _ = traj.query_at_s(s_cursor)
             if step_k == 0 and self.last_v_ref_safe > 0.0:
                 v_ff = self.last_v_ref_safe
             else:
-                _, _, _, vr, _ = traj.query(tk + self.delay_comp_s)
                 k3 = traj.query_spatial_kappa_max(s_cursor, self.lookahead_ds)
-                v_ff = min(float(vr), math.sqrt(self.spec.a_lat_max_ms2 / (abs(k3) + 1e-6 / self.spec.char_length_m)))
+                v_ff = min(float(vr), math.sqrt(self.spec.a_lat_max_ms2 / (abs(k3) + 1e-6 / L)))
                 v_ff = max(v_floor, v_ff) if float(vr) >= v_floor else float(vr)
-            kap, _ = traj.query_differential(tk)
             w_ff = v_ff * kap
             out.append(float(v_ff - half_l * w_ff))
             out.append(float(v_ff + half_l * w_ff))
@@ -341,14 +341,19 @@ class PhysicsBaseCore:
         return out[0], out[1], out[2], out[3], out[4], out[5]
 
     def advance_time_ref(self, traj: ReferenceTrajectory, s_star: float, dt: Optional[float] = None) -> float:
+        """Keep reference clock tightly synchronized to actual spatial progress s_star (prevents open-loop drift)."""
         dt_use = self.dt_outer if dt is None else float(dt)
+        _, _, _, vr_s, _, _, t_at_s = traj.query_at_s(s_star)
         v_nom = float(traj.spec.v_nom)
         v_gov = self.last_v_ref_safe
         if v_gov <= 0.0:
-            _, _, _, vr_s, _ = traj.query(self.t_ref)
             v_gov, _ = self.compute_governed_speed(vr_s, traj, s_star)
         scale = _clamp(v_gov / max(abs(v_nom), 1e-6 * self.spec.char_speed_ms), 0.25, 1.0)
-        self.t_ref += dt_use * scale
+        self.t_ref = float(t_at_s) + dt_use * scale
+        if traj.closed and traj.period > 1e-6:
+            self.t_ref = self.t_ref % traj.period
+        else:
+            self.t_ref = min(max(self.t_ref, 0.0), traj.period)
         return self.t_ref
 
     def compute_base_command(
@@ -363,7 +368,7 @@ class PhysicsBaseCore:
         s_star: Optional[float] = None,
         slip_a_lat_derate: float = 1.0,
     ) -> Tuple[float, float, float, float]:
-        """Compute Scale-Invariant Midpoint Backstepping + d(kappa)/ds FF + DOB.
+        """Compute Scale-Invariant Spatially-Anchored Midpoint Backstepping + d(kappa)/ds FF + DOB.
 
         Returns (v_base [m/s], w_base [rad/s], kappa_max [1/m], ey_body [m]).
         """
@@ -377,12 +382,16 @@ class PhysicsBaseCore:
             s_use = float(s_star)
             self.s_prev = s_use
 
-        xr, yr, thr, vr_s, wr_s = traj.query(t_sec + self.delay_comp_s)
-        kappa_max = self.multi_horizon_curvature(traj, t_sec, dt=self.dt_outer)
-        x_p, y_p, th_p = integrate_arc_state(x_obs, y_obs, theta_obs, v_obs_long, w_obs, self.delay_comp_s)
-
-        v_gov, _ = self.compute_governed_speed(vr_s, traj, s_use, slip_a_lat_derate=slip_a_lat_derate)
+        # Spatial arc-length anchoring: eliminates open-loop t_ref drift under slopes, slip, and payload jumps
+        _, _, _, vr_s, _, _, t_at_s = traj.query_at_s(s_use)
+        v_gov, kappa_3pt = self.compute_governed_speed(vr_s, traj, s_use, slip_a_lat_derate=slip_a_lat_derate)
+        kappa_max = max(abs(kappa_3pt), self.multi_horizon_curvature(traj, t_at_s, dt=self.dt_outer))
         vr_mod = min(v_gov, self.modulate_speed_by_curvature(vr_s, kappa_max))
+
+        s_target = s_use + max(0.0, vr_mod) * self.delay_comp_s
+        xr, yr, thr, _, _, kap_target, _ = traj.query_at_s(s_target)
+        w_ff_gov = vr_mod * kap_target
+        x_p, y_p, th_p = integrate_arc_state(x_obs, y_obs, theta_obs, v_obs_long, w_obs, self.delay_comp_s)
 
         cos_p, sin_p = math.cos(th_p), math.sin(th_p)
         dx, dy = xr - x_p, yr - y_p
@@ -419,8 +428,13 @@ class PhysicsBaseCore:
 
         # Forward velocity fades smoothly to 0 during pure in-place pivot (|epsi| >= 65 deg)
         v_bs_raw = (vr_mod * max(0.0, math.cos(epsi)) + self.kx * ex) * pivot_fade
-        if not traj.closed and s_rem < 0.50 * L:
-            # Fine terminal positioning gain near docking stop
+        if not traj.closed and s_rem < 0.70 * L:
+            # Fine terminal positioning pull toward station goal (overcomes motor deadzone cleanly without overshoot)
+            xg, yg, _ = traj.goal_pose()
+            ex_goal = cos_p * (xg - x_p) + sin_p * (yg - y_p)
+            v_pull = _clamp(0.85 * self.kx * ex_goal, -0.22 * V * dock_fade, 0.30 * V * dock_fade) * pivot_fade
+            if ex_goal > 0.0:
+                v_bs_raw = max(v_bs_raw, v_pull)
             v_bs_raw = _clamp(v_bs_raw, -0.25 * V * dock_fade, max(vr_mod, 0.30 * V * dock_fade))
         v_bs = _clamp(v_bs_raw, spec.v_min_ms, spec.v_max_ms)
 
@@ -440,10 +454,10 @@ class PhysicsBaseCore:
         if pivot_fade < 0.99:
             # Smooth proportional-sin pivot torque when turning in place (handles > 90 deg cleanly)
             w_pivot = _clamp(self.kpsi * 1.15 * epsi, -spec.char_omega_rads, spec.char_omega_rads)
-            w_track = wr_s + v_eff * self.ky * ey * sinc_e + self.kpsi * math.sin(epsi) - self.d_hat_w + w_ff_jerk
+            w_track = w_ff_gov + v_eff * self.ky * ey * sinc_e + self.kpsi * math.sin(epsi) - self.d_hat_w + w_ff_jerk
             w_bs = pivot_fade * w_track + (1.0 - pivot_fade) * w_pivot
         else:
-            w_bs = wr_s + v_eff * self.ky * ey * sinc_e + self.kpsi * math.sin(epsi) - self.d_hat_w + w_ff_jerk
+            w_bs = w_ff_gov + v_eff * self.ky * ey * sinc_e + self.kpsi * math.sin(epsi) - self.d_hat_w + w_ff_jerk
 
         v_out = _clamp(v_bs, spec.v_min_ms, spec.v_max_ms)
         w_lim = spec.dynamic_w_max(v_out)

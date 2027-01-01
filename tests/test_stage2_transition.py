@@ -171,3 +171,54 @@ def test_critic_warmup_freezes_actor_and_updates_critic() -> None:
     critic_diff = max(float((a - b).abs().max().item()) for b, a in zip(critic_before, critic_after))
     assert critic_diff > 0.0, "Critic weights did not update during critic warmup!"
     vec.close()
+
+
+def test_spatial_sync_prevents_tref_drift_under_heavy_slope_and_slip() -> None:
+    """Verify spatial arc-length anchoring keeps t_ref synced to s* (< 0.25 L) even under 3.5 deg slope + 16% slip."""
+    import math
+    from anyagv.envs import DynamicsParams
+    from anyagv.robot_spec import RobotSpec
+
+    spec = RobotSpec.heavy_70cm()
+    dyn = DynamicsParams(
+        mass_scale=1.9,
+        inertia_scale=2.0,
+        lat_slip_coeff=0.16,
+        slope_rad=math.radians(3.5),
+        deadzone_rel_v=0.06,
+        torque_accel_rel=0.75,
+    )
+    dr = DomainRandConfig(
+        cam_drop_prob=0.0,
+        burst_blackout_prob=0.0,
+        ang_spike_prob=0.0,
+        payload_jump_prob=0.0,
+        floor_patch_prob=0.0,
+    )
+    env = AnyAGVEnv(
+        fixed_robot=spec,
+        fixed_traj_type="fourier_blob",
+        fixed_dynamics=dyn,
+        dr_config=dr,
+        max_episode_steps=200,
+        enable_cbf=True,
+        seed=42,
+    )
+    env.reset(seed=42)
+    max_desync_l = 0.0
+    max_cte_l = 0.0
+    for _ in range(200):
+        s_star = float(env._cached_base[0])
+        xr_t, yr_t, _, _, _ = env.traj.query(env.core.t_ref)
+        xr_s, yr_s, _, _, _, _, _ = env.traj.query_at_s(s_star)
+        max_desync_l = max(max_desync_l, math.hypot(xr_t - xr_s, yr_t - yr_s) / spec.axle_track_m)
+        _, _, term, trunc, info = env.step(np.zeros(2, dtype=np.float32))
+        max_cte_l = max(max_cte_l, float(info["cte_rel_l"]))
+        assert not info["out_of_bounds"]
+        if term or trunc:
+            break
+    env.close()
+
+    assert max_desync_l < 0.25, f"t_ref drifted too far from s*: {max_desync_l:.3f} L"
+    assert max_cte_l < 0.35, f"Base law CTE spiked too high under slope+slip: {max_cte_l:.3f} L"
+

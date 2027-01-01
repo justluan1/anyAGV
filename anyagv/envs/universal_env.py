@@ -73,6 +73,8 @@ class DomainRandConfig:
             "eight",
             "butterfly",
             "rounded_rect",
+            "spiral_smooth",
+            "clothoid_spiral",
             "chicane_slalom",
             "fourier_blob",
             "random_polygon",
@@ -315,8 +317,8 @@ class AnyAGVEnv(gym.Env):
             if self.fixed_traj_type is not None
             else str(self._rng.choice(self.dr.traj_types))
         )
-        rel_scale = float(self._rng.uniform(0.50, 0.62)) if self.fixed_traj_type is None else 0.56
-        rel_speed = float(self._rng.uniform(0.50, 0.72)) if self.fixed_traj_type is None else 0.64
+        rel_scale = float(self._rng.uniform(0.40, 0.64)) if self.fixed_traj_type is None else 0.56
+        rel_speed = float(self._rng.uniform(0.42, 0.80)) if self.fixed_traj_type is None else 0.64
         closed = tt != "open_point_to_point"
         t_spec = TrajectorySpec.from_robot(
             self.spec_robot,
@@ -638,7 +640,10 @@ class AnyAGVEnv(gym.Env):
 
         du = float(np.linalg.norm(act - self._prev_act))
         cost_smooth = self.w_smooth * du * du
-        cost_act_l2 = self.w_act_l2 * float(act[0] * act[0] + act[1] * act[1])
+        # Disable action L2 regularization inside open-path docking approach (< 1.0 L) to avoid deadzone stall
+        in_dock_approach = (not self.traj.closed) and (self.core.last_dist_to_goal_rel_l < 0.25)
+        eff_act_l2 = 0.0 if in_dock_approach else self.w_act_l2
+        cost_act_l2 = eff_act_l2 * float(act[0] * act[0] + act[1] * act[1])
         self._prev_act = act.copy()
 
         # Actual command jerk penalty (protects stacked cargo on heavy AGVs)
@@ -652,10 +657,13 @@ class AnyAGVEnv(gym.Env):
         self._prev_dv_exec = dv_exec
         self._prev_dw_exec = dw_exec
 
-        # Optional bounded speed-progress penalty (keeps zero-ceiling <= 0, penalizes slowing below v_gov)
+        # Optional symmetric speed-matching penalty (keeps zero-ceiling <= 0, prevents both crawling and overspeeding)
         v_gov_cur = self.core.last_v_ref_safe if self.core.last_v_ref_safe > 0.0 else traj_v_nom_safe(self.traj, V)
-        speed_deficit = max(0.0, (v_gov_cur - max(0.0, self.plant.v_long)) / max(V, 1e-6))
-        cost_progress = self.w_progress * speed_deficit
+        if v_gov_cur > 0.08 * V and not self.core.dock_latched:
+            speed_err = _clamp(abs(self.plant.v_long - v_gov_cur) / max(v_gov_cur, 1e-6), 0.0, 1.0)
+        else:
+            speed_err = 0.0
+        cost_progress = self.w_progress * speed_err
 
         bound = spec.workspace_half_m - 0.15 * spec.body_radius_m
         oob = bool(abs(x_t) > bound or abs(y_t) > bound)

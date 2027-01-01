@@ -13,6 +13,7 @@ from stable_baselines3.common.vec_env import VecNormalize
 
 from anyagv.envs import AnyAGVEnv, DomainRandConfig
 from anyagv.robot_spec import RobotSpec
+from anyagv.trajectories import ANALYTICAL_TRAJECTORY_TYPES, PROCEDURAL_TRAJECTORY_TYPES
 
 
 EVAL_TRAJECTORIES: Tuple[str, ...] = (
@@ -22,6 +23,9 @@ EVAL_TRAJECTORIES: Tuple[str, ...] = (
     "rounded_rect",
     "open_point_to_point",
 )
+
+ALL_13_TRAJECTORIES: Tuple[str, ...] = tuple(ANALYTICAL_TRAJECTORY_TYPES) + tuple(PROCEDURAL_TRAJECTORY_TYPES)
+UNSEEN_ZERO_SHOT_TRAJECTORIES: Tuple[str, ...] = ("rose3", "lissajous_2_3", "star_petal")
 
 
 def get_eval_robot_specs() -> List[Tuple[str, RobotSpec]]:
@@ -99,9 +103,11 @@ def evaluate_policy_4sizes(
     max_episode_steps: int = 300,
     base_seed: int = 2026,
     reward_kwargs: Optional[Dict[str, float]] = None,
+    trajectories: Optional[Tuple[str, ...]] = None,
 ) -> Dict[str, Any]:
     """Evaluate Zero-Residual Baseline (model=None) or PPO policy on all 4 AGV sizes deterministically."""
     r_kw = reward_kwargs or {}
+    traj_list = EVAL_TRAJECTORIES if trajectories is None else tuple(trajectories)
     per_size: Dict[str, Dict[str, Any]] = {}
 
     all_rewards: List[float] = []
@@ -126,7 +132,7 @@ def evaluate_policy_4sizes(
         s_sat_total = 0
         per_traj: Dict[str, Dict[str, float]] = {}
 
-        for traj_idx, traj_type in enumerate(EVAL_TRAJECTORIES):
+        for traj_idx, traj_type in enumerate(traj_list):
             ep_seed = base_seed + size_idx * 100 + traj_idx * 11
             env = AnyAGVEnv(
                 fixed_robot=spec,
@@ -250,6 +256,7 @@ def main() -> None:
     parser.add_argument("--w-jerk", type=float, default=0.06)
     parser.add_argument("--w-progress", type=float, default=0.0)
     parser.add_argument("--w-act-l2", type=float, default=0.0)
+    parser.add_argument("--all-trajs", action="store_true", help="Evaluate all 13 trajectory families (10 seen + 3 unseen)")
     args = parser.parse_args()
 
     cfg = yaml.safe_load(Path(args.config).read_text(encoding="utf-8"))
@@ -273,7 +280,10 @@ def main() -> None:
         vec_norm.norm_reward = False
         model = PPO.load(str(ckpt_dir / "model.zip"), device="cpu")
 
-    report = evaluate_policy_4sizes(model=model, vec_norm=vec_norm, dr_config=dr, reward_kwargs=reward_kwargs)
+    traj_sel = ALL_13_TRAJECTORIES if args.all_trajs else EVAL_TRAJECTORIES
+    report = evaluate_policy_4sizes(
+        model=model, vec_norm=vec_norm, dr_config=dr, reward_kwargs=reward_kwargs, trajectories=traj_sel
+    )
     out_p = Path(args.out)
     out_p.parent.mkdir(parents=True, exist_ok=True)
     out_p.write_text(json.dumps(report, indent=2), encoding="utf-8")

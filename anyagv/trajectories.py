@@ -574,7 +574,9 @@ class ReferenceTrajectory:
         w = float((1.0 - alpha) * self.w[i0] + alpha * self.w[i1])
         kap = float((1.0 - alpha) * self.kappa[i0] + alpha * self.kappa[i1])
 
-        t_phase = float((1.0 - alpha) * self.t_grid[i0] + alpha * self.t_grid[i1])
+        t0 = float(self.t_grid[i0])
+        t1 = float(self.period) if (self.closed and i1 == 0 and i0 == self.num_samples - 1) else float(self.t_grid[i1])
+        t_phase = (1.0 - alpha) * t0 + alpha * t1
         t_clock = ((t_phase - self.spec.phase_offset * self.period) % self.period) if self.closed else t_phase
         return x, y, th, v, w, kap, t_clock
 
